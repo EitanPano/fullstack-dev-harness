@@ -43,7 +43,7 @@ acceptance criteria (AC numbers) it satisfies.>
 action, states, tone and phone layout (`ui-design` skill). A route opens it with the `shell`
 line.>
 
-- shell — <regions, each with its contents> — controls: <each ready-to-place control: its place> — from: <Reference app | brief>
+- shell — <regions, each with its contents: kept, restyled, replaced or new> — controls: <each control: its place> — from: <Reference app | brief>
 - /<route> | unit <module> — <pattern> — <primary action> — states: loading <…> · empty <…> · error <…> — tone: <…> — phone: <…>
 
 ## Steps

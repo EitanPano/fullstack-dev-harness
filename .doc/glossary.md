@@ -17,7 +17,7 @@ docs use these words and no synonyms. Add a term here before using it anywhere e
 ## Actions
 
 A frontend page folder is named as its package's `AGENTS.md` says: it mirrors an entity or a
-screen group (`pages/<noun>`; Next: `app/(site)/<noun>`), so it shares the entity's noun.
+screen group (`pages/<noun>`; Next: `app/(main)/<noun>`), so it shares the entity's noun.
 The glossary still lists each action beside the nouns, in the same table.
 
 ## Rules
