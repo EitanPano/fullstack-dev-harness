@@ -98,7 +98,7 @@ provider payloads in a response.
 - In Next, an action returns the `ActionError` message as `serverError`; in an SPA the
   awaiting handler catches the error (React: `.unwrap()`, `reportFailure`). Either
   way field errors appear on their fields, the outcome in a toast specific to the action that
-  failed, with a recovery hint (retry, fix the field, sign in again). A toast never fires
+  failed, with a recovery hint (retry, fix the field, log in again). A toast never fires
   from an interceptor or an effect. See the package's `AGENTS.md › Errors`.
 
 ## Tests

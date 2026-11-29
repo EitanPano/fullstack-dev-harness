@@ -69,7 +69,7 @@ when they ask.
 
 - Ask the `Frontends` row and the `Server:` line with the form (section 2 uses
   them). Propose the row's directory: Search and sharing "yes" is `site`, or
-  `platform` with sign-in; "no" is `app`.
+  `platform` with login; "no" is `app`.
 - Walk the `Design` section too; its brand fields become scaffold flags (section 3). A product
   with no frontend answers it "n/a" and writes "none" under `Frontends`.
 - Do the same for `.doc/glossary.md` (one row per entity named in the scope) and
@@ -287,7 +287,7 @@ Do each item; the dev loop refuses to start until the last one holds.
    Then the server's Data Store (the section 1 answer or what the generator wired), Data Model,
    API versioning and Auth roles line, and each frontend's `<frontend>/.doc/design.md`
    (Reference apps, Primary viewport: ask per frontend) and `architecture.md` Roles line
-   ("none" without sign-in).
+   ("none" without login).
 3. **README.** In `README.md`, replace `<!-- readme:about -->` with About, written from Purpose
    and Problem Statement, and `<!-- readme:features -->` with Features: the in-scope capabilities
    from Product Scope, one line each, written `- <capability> (planned)`;
