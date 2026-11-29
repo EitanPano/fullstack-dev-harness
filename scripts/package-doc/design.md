@@ -17,8 +17,8 @@ Never a page inventory: a page gets a line only where it departs from a pattern.
 
 ## Shell
 
-None yet: the first plan that adds a page decides the navigation, the header and the frame every
-page shares, as its `shell` line. The frontend agent keeps this section equal to the latest
+None yet: the first plan that adds a page decides how the frame every page shares changes
+(navigation, header, brand), as its `shell` line. The frontend agent keeps this section equal to the latest
 plan's `shell` line.
 
 ## Page patterns

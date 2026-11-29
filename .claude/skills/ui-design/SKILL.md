@@ -19,10 +19,10 @@ props are in the package's `AGENTS.md › Styling`; read it, do not restate it.
 ## Shell
 
 A plan whose `UX` names a route opens it with the `shell` line: `<frontend>/.doc/design.md ›
-Shell`, or the last plan's, changed only when the task changes the chrome. The first writes it, from the chrome the app has or,
-with none, from a Reference app's regions for the same job (top bar, side nav, footer, each
-with its contents and the place of each ready-to-place control in `<frontend>/AGENTS.md`; with
-"none", the least the scope needs), and gives `/` its screen. Build nothing the line does
+Shell`, or the last plan's, changed only when the task changes the chrome. The first writes it
+from the frame the package has (older packages have none) and a Reference app's regions for the
+same job (top bar, side nav, footer, each with contents and controls; "none": the brief): what
+each keeps, restyles or adds, brand first, and gives `/` its screen. Build nothing the line does
 not name; a top-level screen adds a nav-table entry, not a region.
 
 ## Page decisions
@@ -100,7 +100,7 @@ enforces the machine-checked ones; the passes judge the rest.
 4. The brand accent used only for action and emphasis: one accent on calm neutrals. Judged.
 5. Status readable without colour. Judged.
 6. Empty, loading and error states designed, not left as defaults. Judged.
-7. The shell matches the plan's `shell` line: its regions and no others, laid out as
+7. The shell matches the plan's `shell` line: its regions and no others, styled and laid out as
    its `from:` source does; a phone header that neither wraps nor cramps. A unit instead fits its frame.
    Machine-checked: no horizontal overflow. Judged: the rest.
 8. Dark mode legible. Machine-checked: the WCAG AA contrast scan in both themes. Judged:

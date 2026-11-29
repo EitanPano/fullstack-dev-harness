@@ -185,7 +185,7 @@ value is the number of proxy hops in front of the server.
   the shell environment Compose reads) to the header your proxy overwrites with the visitor's
   address (`x-forwarded-for` or `x-real-ip`); the frontend then forwards it and `TRUST_PROXY`
   must count the frontend as a hop. Without it all visitors share one bucket: about 30 active
-  signed-in visitors per 15 minutes before refresh and sign-in answer 429. Safe only when
+  signed-in visitors per 15 minutes before refresh and login answer 429. Safe only when
   visitors cannot reach the frontend directly and the proxy overwrites the header; the recipe
   is in the frontend package's `AGENTS.md › Deployment`.
 - Too high: a caller chooses its own rate-limit key through `X-Forwarded-For`. Too low: every
