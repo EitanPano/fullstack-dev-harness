@@ -24,7 +24,7 @@ tokens, and the last sections are the commit gate.
    the folder as the root commit before the scaffold (`chore: import the harness`). Say why:
    `--finish` needs a HEAD to tell the harness's files from the project's changes. Commit only on
    a yes.
-4. Check Bun 1.4+, Node 24+ and git. Section 2 checks each chosen template's `tools`.
+4. Check Bun 1.4+, Node 26+ and git. Section 2 checks each chosen template's `tools`.
 
 ## 1. Decide the product with the user
 
