@@ -275,3 +275,34 @@ test('e2eDependsOn: a key-indent block reads; a scalar, split flow or empty bloc
     assert.match(site.e2eDependsOnError ?? '', /e2eDependsOn/, lines.join(' / '))
   }
 })
+
+// Plan 038: a package whose e2e suite starts its own API on E2E_API_PORT says so.
+test('e2eIsolated reads true only as written; absent or anything else is not isolated', () => {
+  const text = [
+    'packages:',
+    '  site:',
+    '    template: frontend/astro',
+    '    e2eIsolated: true',
+    '    e2eDependsOn:',
+    '      - serverless/cloudflare',
+    '  admin:',
+    '    template: frontend/angular',
+    "    e2eIsolated: 'true' # quoted",
+    '  app:',
+    '    template: frontend/react',
+    '    e2eIsolated: false',
+    '  platform:',
+    '    template: frontend/vue',
+    '    e2eIsolated: yes',
+    '  serverless/cloudflare:',
+    '    template: serverless/cloudflare',
+    '',
+  ].join('\n')
+  const byDir = Object.fromEntries(read(text).packages.map((pkg) => [pkg.dir, pkg]))
+  assert.equal(byDir.site.e2eIsolated, true)
+  assert.deepEqual(byDir.site.e2eDependsOn, ['serverless/cloudflare'])
+  assert.equal(byDir.admin.e2eIsolated, true)
+  assert.equal(byDir.app.e2eIsolated, false)
+  assert.equal(byDir.platform.e2eIsolated, false)
+  assert.equal(byDir['serverless/cloudflare'].e2eIsolated, undefined)
+})

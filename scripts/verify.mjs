@@ -9,6 +9,9 @@
 // <n> --round-base <tree> adds review-fix-<n>.diff, and `--tree` alone prints that round base.
 // Every run appends one line to verify-runs.jsonl beside its result (`loop-stats` sums them),
 // and a step is stopped at three times its last pass, inside the fixed limits below.
+// E2E suites run side by side (plan 038) when `.fullstack/catalog.yaml` marks their packages
+// `e2eIsolated: true` and their `e2eDependsOn` lists share only the API: each is handed its own
+// API port in E2E_API_PORT. Any other suite runs alone.
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -45,6 +48,7 @@ import { writeReviewPackage } from './verify/review.mjs'
 import { appendRun, runLine } from './verify/runlog.mjs'
 import { parseRetired, retiredHits } from './verify/retired.mjs'
 import { securityFor } from './verify/security.mjs'
+import { defaultE2eJobs, sideBySide, suitePlans } from './verify/suites.mjs'
 import { parseSummary, tail } from './verify/summary.mjs'
 import { fingerprint } from './verify/toolchain.mjs'
 
@@ -54,6 +58,7 @@ const USAGE =
   'usage: node scripts/verify.mjs --plan <plan> [--package <dir>]... [--no-e2e] [--reuse]\n' +
   '       node scripts/verify.mjs [--base <commit>] --out <dir> [--reuse]\n' +
   '       add --jobs <n> to cap the checks run at once (default: half the CPUs, 1 to 4)\n' +
+  '       add --e2e-jobs <n> to cap the isolated e2e suites run at once (default: 1 or 2)\n' +
   '       add --round <n> --round-base <tree> to a full run for a fix-round review package\n' +
   '       node scripts/verify.mjs --tree prints the working tree hash and runs nothing'
 
@@ -78,10 +83,10 @@ export function parseArgs(argv) {
     else if (arg === '--no-e2e') options.noE2e = true
     else if (arg === '--reuse') options.reuse = true
     else if (arg === '--tree') options.tree = true
-    else if (arg === '--jobs') {
+    else if (arg === '--jobs' || arg === '--e2e-jobs') {
       const value = argv[++i] ?? ''
-      if (!/^[1-9]\d*$/.test(value)) throw new Error(`--jobs takes a positive integer\n${USAGE}`)
-      options.jobs = Number(value)
+      if (!/^[1-9]\d*$/.test(value)) throw new Error(`${arg} takes a positive integer\n${USAGE}`)
+      options[arg === '--jobs' ? 'jobs' : 'e2eJobs'] = Number(value)
     } else throw new Error(`unknown argument ${arg}\n${USAGE}`)
   }
   if (options.packages.includes(undefined) || Object.values(options).includes(undefined)) {
@@ -296,7 +301,8 @@ export async function runVerify(options) {
       const key = startKey(pkg, name)
       return findReusable(sources, pkg.dir, name, key) ?? fromStore(pkg, name, key)
     }
-    const step = async (pkg, name, hit) => {
+    // `apiPort` is an isolated e2e suite's own API port, handed over as E2E_API_PORT.
+    const step = async (pkg, name, hit, apiPort) => {
       if (hit !== undefined) {
         const reused = { file: hit.file, finishedAt: hit.finishedAt }
         if (hit.slug !== undefined) Object.assign(reused, { cache: true, slug: hit.slug })
@@ -317,12 +323,14 @@ export async function runVerify(options) {
       const run = await runCommand(pkg.commands[name], {
         cwd,
         timeout: limit,
+        env: apiPort === undefined ? undefined : { ...process.env, E2E_API_PORT: String(apiPort) },
         reap: options.reap,
         reapInterval: options.reapInterval,
         reapQuery: options.reapQuery,
       })
       const outcome = stepOutcome(name, { ...run, limit })
       if (KEYED.includes(name)) outcome.key = startKey(pkg, name)
+      if (apiPort !== undefined) outcome.apiPort = apiPort
       outcome.finishedAt = new Date().toISOString()
       if (outcome.ok && shared !== undefined) writeDuration(shared, pkg.dir, name, outcome.ms)
       store(pkg, name, outcome)
@@ -456,17 +464,35 @@ export async function runVerify(options) {
           else if (has(pkg, 'e2eDb')) skip(pkg, 'migrate', 'skipped: e2eDb prepares the e2e database')
           ready = db.ok && (has(pkg, 'e2eDb') || (await step(pkg, 'migrate'))) && ready
         }
-        // Every package's port, not only the frontend's: the e2e config starts all the servers.
-        const busy = []
-        for (const other of catalog.packages.filter((pkg) => pkg.port !== undefined)) {
-          const status = await portStatus(other.port)
-          if (!status.busy) continue
-          busy.push(`port ${other.port} (${other.dir}) is in use by PID ${status.pid ?? 'unknown'}`)
+        // The ports are probed once, before any suite starts: a plain suite needs every
+        // package's (its config starts all the servers), an isolated one its own API's and its
+        // package's.
+        const inUse = async (wanted) => {
+          const busy = []
+          for (const [port, label] of wanted.filter(([port]) => port !== undefined)) {
+            const status = await portStatus(port)
+            if (!status.busy) continue
+            busy.push(`port ${port} (${label}) is in use by PID ${status.pid ?? 'unknown'}`)
+          }
+          return busy
         }
-        for (const pkg of pending) {
+        const everyPort = await inUse(catalog.packages.map((other) => [other.port, other.dir]))
+        const free = []
+        for (const plan of suitePlans(pending, catalog.packages, isApi, has)) {
+          const { pkg, isolated, apiPort } = plan
+          const own = [
+            [apiPort, `the API of ${pkg.dir}'s suite`],
+            [pkg.port, pkg.dir],
+          ]
+          const busy = isolated ? await inUse(own) : everyPort
           if (busy.length > 0) refuse(pkg, 'testE2e', busy.join('; '))
-          else if (ready) await step(pkg, 'testE2e')
+          else if (ready) free.push(plan)
         }
+        // Isolated suites whose closures share only the API run side by side (plan 038).
+        const e2eJobs = options.e2eJobs ?? defaultE2eJobs(os.availableParallelism())
+        await sideBySide(free, e2eJobs, ({ pkg, apiPort }) =>
+          step(pkg, 'testE2e', undefined, apiPort),
+        )
       }
     }
 
