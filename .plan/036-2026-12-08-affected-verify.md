@@ -1,6 +1,6 @@
 # Affected-only verify: a project-wide step cache, declared e2e dependencies, parallel checks
 
-Status: active
+Status: done
 Owner: Eitan
 Approval: Eitan, 2026-12-08 ("activate")
 Last updated: 2026-12-08
@@ -149,3 +149,5 @@ Each step test-first: the red run, then the code, then both suites
   to the approved rule, none removed; `.claude/README.md` +42 words, reported, not cut.
 - 2026-12-08, review (Opus, whole change): with fixes; C1, I1–I4 fixed test-first; M1, M2, M4,
   M5 deferred (see the final message).
+- 2026-12-08, release: merged into `dev` (#113), released as harness `v1.9.0`; open: P1 (the
+  four-package measurement, on Eitan's word) and the deferred minors.
