@@ -1,6 +1,6 @@
 # Plan-first loop: forms that are filled, a plan born in `.plan/`, a run summary
 
-Status: active
+Status: done
 Owner: Eitan
 Approval: Eitan, 2026-12-08 (asked for the change; answered the four questions below; "Plan, then
 build": build in a worktree, leave it uncommitted for review)
@@ -180,5 +180,13 @@ Each script step test-first, then both suites one at a time, with the fsmonitor 
 - 2026-12-08: a Prettier pass over the new files was refused by the session's auto-mode check
   and not run another way; `scripts/run-summary.mjs`, `lib/run-log.mjs` and three test files
   still hold lines over 100 characters.
-- Not run: the catalog's e2e suites and Linux browser run (release round), and a real
-  `/dev-loop` with the new hooks. `record-run`'s `async` wiring is proven by unit tests only.
+- 2026-12-08, V10: the catalog's pull request into `dev` (#73) ran the touched templates' cases
+  on Linux, 80 checks green; its release pull request (#75) ran every case with e2e, services
+  and the app smoke, 81 checks green.
+- 2026-12-08, V01 to V09: scripts 644, hooks 2980, both green on the branch head.
+- 2026-12-08, release on Eitan's word ("do the release round"): merged into `dev` (#123);
+  catalog `v1.22.0` (main c6b58f4) carries the templates' side, ADR 0024 accepted, and the lock
+  names it; released as harness `v1.11.0`. Open: a real `/dev-loop` with the new hooks
+  (`record-run`'s `async` wiring and the summary files are proven by unit tests only); a
+  project generated earlier adopts the forms by its own plan; whether a package's `AGENTS.md`
+  takes a size budget.
