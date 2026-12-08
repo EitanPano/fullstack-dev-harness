@@ -23,15 +23,15 @@ page gets a row only where it departs from a pattern.
 The defaults are generated: this package's `AGENTS.md › Styling` names the files. `default` keeps
 one; an override names the token, its value and the plan that changed the token file.
 
-| Group | Decides | This frontend | Source |
-| --- | --- | --- | --- |
-| Colour | brand, surfaces, status colours | default | bootstrap |
-| Type | family, sizes, line heights, reading width | default | bootstrap |
-| Spacing | the scale, section gaps, page gutters | default | bootstrap |
-| Radius | the scale from the brand radius | default | bootstrap |
-| Elevation | borders and the three shadows | default | bootstrap |
-| Motion | durations, easing, reduced motion | default | bootstrap |
-| Layout | breakpoints, container width | default | bootstrap |
+| Group     | Decides                                    | This frontend | Source    |
+| --------- | ------------------------------------------ | ------------- | --------- |
+| Colour    | brand, surfaces, status colours            | default       | bootstrap |
+| Type      | family, sizes, line heights, reading width | default       | bootstrap |
+| Spacing   | the scale, section gaps, page gutters      | default       | bootstrap |
+| Radius    | the scale from the brand radius            | default       | bootstrap |
+| Elevation | borders and the three shadows              | default       | bootstrap |
+| Motion    | durations, easing, reduced motion          | default       | bootstrap |
+| Layout    | breakpoints, container width               | default       | bootstrap |
 
 ## Shell
 
@@ -44,18 +44,18 @@ plan's `shell` line.
 A pattern a page follows (list, detail, form, dashboard).
 
 | Pattern | Layout | States: loading, empty, error | Source |
-| --- | --- | --- | --- |
+| ------- | ------ | ----------------------------- | ------ |
 
 ## Components
 
 A shared component the product added.
 
 | Component | Use it when | Source |
-| --- | --- | --- |
+| --------- | ----------- | ------ |
 
 ## Rules
 
 A rule of the look a plan decided (spacing, motion, imagery, copy).
 
 | Rule | Source |
-| --- | --- |
+| ---- | ------ |

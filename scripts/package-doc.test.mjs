@@ -191,6 +191,46 @@ test('the resolved server skeleton has no double blank line', () => {
   }
 })
 
+// The table form Prettier writes: every cell padded to its column, three dashes at least.
+function aligned(rows) {
+  const cells = rows.map((row) =>
+    row
+      .slice(1, -1)
+      .split('|')
+      .map((cell) => cell.trim()),
+  )
+  const widths = cells[0].map((_, column) =>
+    Math.max(3, ...cells.filter((_, at) => at !== 1).map((row) => row[column].length)),
+  )
+  return cells.map((row, at) => {
+    const padded = row.map((cell, column) =>
+      at === 1 ? '-'.repeat(widths[column]) : cell.padEnd(widths[column]),
+    )
+    return `| ${padded.join(' | ')} |`
+  })
+}
+
+// The bootstrap seeds after the generator's `format`, and a package's `check` runs its
+// formatter over `.doc/`: a seeded file the formatter would rewrite fails a fresh project.
+test('a seeded table is already in the form the package formatter writes', () => {
+  for (const flag of ['auth: true', 'auth: false']) {
+    const root = project([
+      entry('backend', 'server/bun-express', flag),
+      entry('frontend', 'frontend/react'),
+      entry('sdk-widget', 'sdk/browser'),
+      entry('serverless/cloudflare', 'serverless/cloudflare'),
+    ])
+    for (const rel of seedPackageDocs(root).written) {
+      const tables = read(root, rel).match(/(?:^\|.*\n)+/gm) ?? []
+      assert.ok(tables.length > 0, `${rel} holds no table`)
+      for (const table of tables) {
+        const rows = table.trimEnd().split('\n')
+        assert.deepEqual(rows, aligned(rows), rel)
+      }
+    }
+  }
+})
+
 test('without .fullstack/catalog.yaml the command fails with a message', () => {
   const root = tempRoot()
   assert.throws(() => seedPackageDocs(root), /\.fullstack\/catalog\.yaml/)

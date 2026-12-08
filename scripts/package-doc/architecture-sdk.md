@@ -10,14 +10,14 @@ this SDK.
 ## Modules
 
 | Module | Does on a host page | Display | Events it sends |
-| --- | --- | --- | --- |
+| ------ | ------------------- | ------- | --------------- |
 
 ## Public API
 
 The committed API report is the exact surface; this is what each part is for.
 
 | Call or option | For |
-| --- | --- |
+| -------------- | --- |
 
 ## Telemetry
 
@@ -29,4 +29,4 @@ One row per task that changes this SDK, newest first: at most 25 words, the desc
 in the plan.
 
 | Date | Plan | Change |
-| --- | --- | --- |
+| ---- | ---- | ------ |
