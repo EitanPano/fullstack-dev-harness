@@ -256,7 +256,7 @@ function opts(fx, extra = {}) {
 }
 
 const read = (fx, name = 'verify.json') =>
-  JSON.parse(readFileSync(path.join(fx.root, '.orchestrate', 'lean-loop', name), 'utf8'))
+  JSON.parse(readFileSync(path.join(fx.root, '.orchestrate', '001-test', name), 'utf8'))
 const runs = (fx) =>
   existsSync(path.join(fx.base, 'runs.log'))
     ? readFileSync(path.join(fx.base, 'runs.log'), 'utf8').split('\n').filter(Boolean)
@@ -443,15 +443,15 @@ test('a partial run writes verify-partial.json and never satisfies --reuse', asy
   assert.equal(partial.exit, 0)
   const result = read(fx, 'verify-partial.json')
   assert.deepEqual(Object.keys(result.packages), ['backend'])
-  assert.equal(existsSync(path.join(fx.root, '.orchestrate', 'lean-loop', 'verify.json')), false)
+  assert.equal(existsSync(path.join(fx.root, '.orchestrate', '001-test', 'verify.json')), false)
   const ran = runs(fx).length
   // Its passing steps are reused per package, but it still leaves no verify.json behind.
   assert.equal((await runVerify(opts(fx, { packages: ['backend'], reuse: true }).options)).exit, 0)
   assert.equal(runs(fx).length, ran)
   assert.ok(read(fx, 'verify-partial.json').packages.backend.check.reused)
-  assert.equal(existsSync(path.join(fx.root, '.orchestrate', 'lean-loop', 'verify.json')), false)
+  assert.equal(existsSync(path.join(fx.root, '.orchestrate', '001-test', 'verify.json')), false)
   assert.equal((await runVerify(opts(fx, { reuse: true }).options)).exit, 0)
-  assert.ok(existsSync(path.join(fx.root, '.orchestrate', 'lean-loop', 'verify.json')))
+  assert.ok(existsSync(path.join(fx.root, '.orchestrate', '001-test', 'verify.json')))
   const noE2e = await runVerify(opts(fx, { noE2e: true }).options)
   assert.equal(noE2e.exit, 0)
   assert.equal(read(fx, 'verify-partial.json').packages.frontend.testE2e, undefined)
@@ -494,7 +494,7 @@ test('--no-e2e skips migrate and the port check', async () => {
 
 test('a repository with no base records the diff checks as skipped', async () => {
   const fx = await fixture({ plan: false })
-  const out = path.join(fx.root, '.orchestrate', 'lean-loop')
+  const out = path.join(fx.root, '.orchestrate', '001-test')
   const { exit } = await runVerify({ ...opts(fx).options, plan: undefined, out })
   const check = read(fx).checks.find((entry) => entry.name === 'diff-checks')
   assert.equal(exit, 0)
@@ -597,7 +597,7 @@ test('exit 2 with an unreadable plan still writes the JSON to --out', async () =
   assert.equal(written.reason, result.reason)
   const none = await runVerify({ ...opts(fx).options, plan: '.plan/nope.md' })
   assert.equal(none.exit, 2)
-  assert.equal(existsSync(path.join(fx.root, '.orchestrate', 'lean-loop')), false)
+  assert.equal(existsSync(path.join(fx.root, '.orchestrate', '001-test')), false)
 })
 
 test('a failed check skips testDb and testE2e, the diff checks and end tree still run', async () => {
@@ -882,7 +882,7 @@ test('a gate line in a changed file triggers the security review, a login form a
 // Reuse tests: `lines` are the log lines of a run, `reusedLines` the steps it took from a file.
 const reusedLines = (lines) => lines.filter((line) => line.includes('reused ('))
 const stepLine = (lines, label) => lines.find((line) => line.includes(label))
-const outDir = (fx) => path.join(fx.root, '.orchestrate', 'lean-loop')
+const outDir = (fx) => path.join(fx.root, '.orchestrate', '001-test')
 
 test('a partial backend run and a partial frontend run are both reused by the full run', async () => {
   const fx = await fixture()
@@ -961,8 +961,8 @@ test('a docs-only change reuses every step and starts no database or migration',
   const ran = runs(fx).length
   const dockerLog = path.join(fx.base, 'docker.log')
   const before = readFileSync(dockerLog, 'utf8').split('\n').length
-  mkdirSync(path.join(fx.root, 'notes'))
-  writeFileSync(path.join(fx.root, 'notes', 'a.md'), 'words\n')
+  mkdirSync(path.join(fx.root, '.doc'))
+  writeFileSync(path.join(fx.root, '.doc', 'a.md'), 'words\n')
   const again = opts(fx, { reuse: true })
   assert.equal((await runVerify(again.options)).exit, 0)
   assert.equal(runs(fx).length, ran)
@@ -971,6 +971,32 @@ test('a docs-only change reuses every step and starts no database or migration',
   assert.equal(docker.filter((line) => line.startsWith('compose up')).length, 1)
   assert.equal(docker.length, before + 1)
   assert.equal(read(fx).packages.backend.migrate, undefined)
+})
+
+test('a file the plan does not name fails no-stray-file; a scratch file in the task folder does not', async () => {
+  const fx = await fixture()
+  const scratch = path.join(fx.root, '.orchestrate', '001-test', 'scratch')
+  mkdirSync(scratch, { recursive: true })
+  writeFileSync(path.join(scratch, 'probe.mjs'), 'export {}\n')
+  assert.equal((await runVerify(opts(fx).options)).exit, 0)
+  assert.equal(read(fx).checks.find((entry) => entry.name === 'no-stray-file').ok, true)
+  writeFileSync(path.join(fx.root, 'notes.md'), 'words\n')
+  writeFileSync(path.join(fx.root, 'backend', 'debug-run.mjs'), 'export {}\n')
+  assert.equal((await runVerify(opts(fx).options)).exit, 1)
+  const check = read(fx).checks.find((entry) => entry.name === 'no-stray-file')
+  assert.equal(check.ok, false)
+  assert.match(check.detail, /backend\/debug-run\.mjs:1 .*; notes\.md:1 /)
+})
+
+test('a marked form that grew free text fails doc-forms', async () => {
+  const fx = await fixture()
+  mkdirSync(path.join(fx.root, '.doc'))
+  const words = Array.from({ length: 60 }, (_, i) => `w${i}`).join(' ')
+  const form = `<!-- form: conventions/1 -->\n## Rules\n| Kind | Rule | Applies to | Source |\n\n- ${words}\n`
+  writeFileSync(path.join(fx.root, '.doc', 'conventions.md'), form)
+  assert.equal((await runVerify(opts(fx).options)).exit, 1)
+  const check = read(fx).checks.find((entry) => entry.name === 'doc-forms')
+  assert.match(check.detail, /"Rules" holds 61 words of text/)
 })
 
 test('a package change re-runs that package and the e2e, not the other package', async () => {
@@ -1145,7 +1171,7 @@ test('a step with no earlier pass keeps the fixed limit', async () => {
   assert.match(read(fx).packages.frontend.testE2e.reason, /timed out after 1s/)
 })
 
-const runLog = (fx, slug = 'lean-loop') =>
+const runLog = (fx, slug = '001-test') =>
   readFileSync(path.join(fx.root, '.orchestrate', slug, 'verify-runs.jsonl'), 'utf8')
     .split('\n')
     .filter(Boolean)
@@ -1180,7 +1206,7 @@ test('an exit 2 run is logged with its reason, and a log that cannot be written 
   assert.match(line.reason, /no package/)
   const ok = await fixture()
   // A directory where the log file belongs: the append fails.
-  mkdirSync(path.join(ok.root, '.orchestrate', 'lean-loop', 'verify-runs.jsonl'), { recursive: true })
+  mkdirSync(path.join(ok.root, '.orchestrate', '001-test', 'verify-runs.jsonl'), { recursive: true })
   assert.equal((await runVerify(opts(ok).options)).exit, 0)
 })
 
@@ -1198,11 +1224,11 @@ test('another task reuses every passing step from the project cache', async () =
   const next = opts(fx, { reuse: true, plan: otherTask(fx) })
   assert.equal((await runVerify(next.options)).exit, 0)
   assert.equal(runs(fx).length, ran)
-  assert.match(stepLine(next.lines, 'backend check'), /reused \(cache: lean-loop, \d{4}-/)
-  assert.match(stepLine(next.lines, 'frontend testE2e'), /reused \(cache: lean-loop/)
-  const result = read(fx, path.join('..', 'other-task', 'verify.json'))
+  assert.match(stepLine(next.lines, 'backend check'), /reused \(cache: 001-test, \d{4}-/)
+  assert.match(stepLine(next.lines, 'frontend testE2e'), /reused \(cache: 001-test/)
+  const result = read(fx, path.join('..', '002-other', 'verify.json'))
   assert.equal(result.packages.backend.check.reused.cache, true)
-  assert.equal(result.packages.backend.check.reused.slug, 'lean-loop')
+  assert.equal(result.packages.backend.check.reused.slug, '001-test')
   assert.equal(result.packages.backend.migrate, undefined)
 })
 
@@ -1240,7 +1266,7 @@ test('a failing step is not cached for another task', async () => {
   const next = opts(fx, { reuse: true, plan: otherTask(fx) })
   assert.equal((await runVerify(next.options)).exit, 1)
   assert.doesNotMatch(stepLine(next.lines, 'backend testDb'), /reused/)
-  assert.match(stepLine(next.lines, 'backend check'), /reused \(cache: lean-loop/)
+  assert.match(stepLine(next.lines, 'backend check'), /reused \(cache: 001-test/)
 })
 
 // Review I1: the whole-run shortcut answers for the runtimes too, not only tree, Base and plan.

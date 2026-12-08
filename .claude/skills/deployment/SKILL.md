@@ -158,10 +158,9 @@ where a package has none), none to `.fullstack/catalog.yaml`:
 1. Operational Concerns › Deployment › `Deploy mode`: the new mode.
 2. The same list's `TRUST_PROXY hop count` line: the local default becomes `false` in `single`
    and `1` in `split`. The production half is the user's answer (section 6).
-3. `backend/.doc/architecture.md › Change Log` (newest first): one line,
-   `- YYYY-MM-DD: deploy mode <old> to <new>; local TRUST_PROXY <old> to <new>; plan <NNN>.`
-   Write `plan <NNN>` only when a plan exists; with none, write `no plan` (or the user's
-   request in a few words).
+3. `backend/.doc/architecture.md › Change Log` (newest first): one row,
+   `| YYYY-MM-DD | <NNN> | deploy mode <old> to <new>; local TRUST_PROXY <old> to <new> |`.
+   With no plan, the Plan cell is `none` (or the user's request in a few words).
 
 Who writes them: a driver session applies all three in the same change. The backend agent writes
 the third and lists the first two in its report's `Docs:`; the driver applies them before the

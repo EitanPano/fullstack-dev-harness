@@ -1,5 +1,7 @@
 # Architecture
 
+<!-- form: architecture-server/1 -->
+
 What the product put in this package, and the auth model it starts from. Its layers, request
 flow and where an addition goes are in this package's `AGENTS.md`; what is true for the whole
 product is in the root `.doc/architecture.md`. Fill every `<!-- FILL: … -->` marker before the
@@ -19,9 +21,11 @@ while a marker remains here.
 
 ## Data Model
 
-<!-- FILL: one line per entity: name (singular), owner entity if tenanted, key fields.
-     Keep it in sync with the model files or schema the data-layer task created; the code
-     wins on conflict. -->
+One row per entity, in step with the model files or schema; the code wins on conflict.
+
+| Entity | Owner | Key fields |
+| --- | --- | --- |
+| <!-- FILL: name, singular --> | <!-- FILL: the owner entity if tenanted, or "none" --> | <!-- FILL: the fields a reader needs --> |
 
 ## API
 
@@ -72,7 +76,8 @@ while a marker remains here.
 
 ## Change Log
 
-One line per task that changes this package, citing its plan. The description stays in the
-plan. Newest first.
+One row per task that changes this package, newest first: at most 25 words, the description stays
+in the plan.
 
-None yet.
+| Date | Plan | Change |
+| --- | --- | --- |

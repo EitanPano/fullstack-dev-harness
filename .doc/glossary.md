@@ -1,5 +1,7 @@
 # Glossary
 
+<!-- form: glossary/1 -->
+
 Canonical domain terms and their approved short forms. Code, routes, tables, plans and
 docs use these words and no synonyms. Add a term here before using it anywhere else.
 

@@ -1,5 +1,7 @@
 # System Architecture
 
+<!-- form: architecture-root/1 -->
+
 The harness fixes the shape: the packages of the stack chosen at the bootstrap (recorded in
 `.fullstack/catalog.yaml`) and a contract generated from the server's request schemas
 (`AGENTS.md` Stack and Architecture; each package's `AGENTS.md` for its layer map). This
@@ -36,11 +38,12 @@ Between packages; a package's own flow is in its `AGENTS.md`.
 
 ## External Dependencies
 
-None in the template. A vendor goes in `services/<vendor>` and is selected by
-`MAIL_PROVIDER`, `SMS_PROVIDER` or `WHATSAPP_PROVIDER`.
+A vendor goes in `services/<vendor>` and is selected by `MAIL_PROVIDER`, `SMS_PROVIDER` or
+`WHATSAPP_PROVIDER`. One row per third-party service the product adds.
 
-<!-- FILL: third-party services the product adds, the file that wraps each, and the env
-     variable that configures it. Or "none". -->
+| Service | Wrapped in | Configured by |
+| --- | --- | --- |
+| <!-- FILL: the service, or "none" --> | <!-- FILL: the file that wraps it --> | <!-- FILL: its environment variable --> |
 
 ## Operational Concerns
 

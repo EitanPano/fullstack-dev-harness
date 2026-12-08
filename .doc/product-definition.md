@@ -1,5 +1,7 @@
 # Product Definition
 
+<!-- form: product/1 -->
+
 Fill every `<!-- FILL: … -->` marker before the first plan. The `bootstrap-project` skill
 walks this file with you; the orchestrator refuses to plan against a section that still
 holds a marker. Delete a marker only by replacing it with a decision.
@@ -62,15 +64,18 @@ the two are the brief a frontend task follows (`.claude/rules/ui-and-styling.md`
 `figma:<url>` backlog marker overrides it for one task. The bootstrap passes the display name,
 colours, radius, type, density and default theme to the frontend generator as flags; density
 and default theme are the product's defaults, and a frontend's `design.md` may state its own.
+A line that holds a value is the template's default: confirm it or change it. The scales behind
+the brand (type, spacing, radius, elevation, motion) are generated too; a frontend overrides one
+in its `design.md › Tokens`.
 
 - Tone: <!-- FILL: two or three adjectives, e.g. calm, dense, playful -->
 - Display name: <!-- FILL: the product name shown in the page title and where the design puts it -->
-- Primary colour: <!-- FILL: one hex value, e.g. #1d4ed8 -->
-- Neutral colour: <!-- FILL: one hex value, e.g. #64748b -->
-- Radius: <!-- FILL: sm | md | lg -->
-- Type: <!-- FILL: system | inter -->
-- Density: <!-- FILL: comfortable | compact -->
-- Default theme: <!-- FILL: system | light | dark; the theme toggle always ships -->
+- Primary colour: `#1d4ed8` <!-- FILL: confirm or change: one hex value -->
+- Neutral colour: `#64748b` <!-- FILL: confirm or change: one hex value -->
+- Radius: md <!-- FILL: confirm or change: sm | md | lg -->
+- Type: system <!-- FILL: confirm or change: system | inter -->
+- Density: comfortable <!-- FILL: confirm or change: comfortable | compact -->
+- Default theme: system <!-- FILL: confirm or change: system | light | dark; the theme toggle always ships -->
 
 ## Acceptance Criteria
 
