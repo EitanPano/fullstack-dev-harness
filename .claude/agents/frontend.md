@@ -37,14 +37,14 @@ importers, and list the old path there. The driver removes it.
    state on every route (its own or its group's), a skeleton per new data
    section, and the plan's `UX` section as the brief for each route or unit; its `shell` line
    names all the chrome.
-5. **Gates**: `node scripts/verify.mjs --plan <plan> --package <frontend> --no-e2e --reuse`
-   until it exits 0, then stop with `E2E: pending backend` when the plan has a backend stage.
+5. **Gates**: `node scripts/verify.mjs --plan <plan> --package <frontend> --no-e2e --reuse`;
+   on red, re-run the failing command alone (`typecheck`, `lint`, one test file or e2e spec),
+   then `verify` once more. Stop with `E2E: pending backend` when the plan has a backend stage.
    Without one, run `node scripts/verify.mjs --plan <plan> --package <frontend> --reuse` (it
-   includes `testE2e`). The e2e suite runs the production build and starts
-   the API itself with the server's `start`, after `e2eDb` when the project has a database;
-   `verify` brings the database service up. Run `verify` in the foreground with
-   `timeout: 600000`: ending your turn while it runs ends your stage. A partial run over ten
-   minutes is a blocker. Fix the code, never the test. When the
+   includes `testE2e`). The e2e suite builds the app and starts the API itself (`e2eDb`, then
+   `start`); `verify` brings the database service up. Foreground, `timeout: 600000`: ending
+   your turn while it runs ends your stage. Over ten minutes is a blocker. Fix the code, never
+   the test. When the
    backend has reported, the driver sends "backend ready: run `verify --package <frontend>
    --reuse` (with `testE2e`), then the UI pass, fix, update your report".
 6. **UI pass** (`ui-design` skill), once e2e has captured the screens: in a task with a

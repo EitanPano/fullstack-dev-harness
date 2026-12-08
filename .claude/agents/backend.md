@@ -45,10 +45,11 @@ the template's: only a rename or removal updates it.
    packages) and the `api-design` skill, every file its recipe lists. A data-model
    change ships what `Adding the data layer` and the `database` skill require, in the same
    task.
-5. **Gates**: `node scripts/verify.mjs --plan <plan> --package backend --reuse` until it exits 0. It
-   is a partial run (`verify-partial.json`); the driver's full run is the evidence. Run it in
-   the foreground with `timeout: 600000`: ending your turn while it runs ends your stage. A
-   partial run over ten minutes is a blocker. Fix the code, never the test or the gate. When the task changed the data model, also run the package's `migrate` against
+5. **Gates**: `node scripts/verify.mjs --plan <plan> --package backend --reuse` (partial; the
+   driver's full run is the evidence). On red, re-run the failing command alone (`typecheck`,
+   `lint`, one test file), then `verify` once more. Foreground, `timeout: 600000`: ending your
+   turn while it runs ends your stage. Over ten minutes is a blocker. Fix the code, never the
+   test or the gate. When the task changed the data model, also run the package's `migrate` against
    the development database; it must apply cleanly. When this task adds the data layer, name
    the Compose service `database` (`verify` starts it by that name).
 6. **Report**: write `.orchestrate/<slug>/backend.md`:
