@@ -12,7 +12,18 @@ import {
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { after, test } from 'node:test'
-import { MAX_AGE_MS, cacheDir, readCached, sweepCache, writeCached } from './cache.mjs'
+import {
+  FLOOR_MS,
+  MAX_AGE_MS,
+  cacheDir,
+  clearDuration,
+  limitFor,
+  readCached,
+  readDuration,
+  sweepCache,
+  writeCached,
+  writeDuration,
+} from './cache.mjs'
 
 const temps = []
 const temp = () => {
@@ -111,4 +122,45 @@ test('a failing removal of an expired entry is a miss, not a crash', () => {
     throw Object.assign(new Error('busy'), { code: 'EBUSY' })
   }
   assert.equal(readCached(dir, 'site', 'check', key('a'), later, remove), undefined)
+})
+
+test('a step duration is kept per package step and the last pass wins', () => {
+  const dir = path.join(temp(), 'store')
+  assert.equal(readDuration(dir, 'site', 'testE2e'), undefined)
+  assert.equal(writeDuration(dir, 'site', 'testE2e', 280_000), true)
+  assert.equal(writeDuration(dir, 'site', 'check', 30_000), true)
+  assert.equal(writeDuration(dir, 'site', 'testE2e', 300_000), true)
+  assert.equal(readDuration(dir, 'site', 'testE2e'), 300_000)
+  assert.equal(readDuration(dir, 'site', 'check'), 30_000)
+  assert.equal(readDuration(dir, 'admin', 'check'), undefined)
+})
+
+test('an unreadable duration is no duration', () => {
+  const dir = path.join(temp(), 'store')
+  writeDuration(dir, 'site', 'check', 30_000)
+  const [name] = readdirSync(dir)
+  writeFileSync(path.join(dir, name), '{"ms":"soon"}')
+  assert.equal(readDuration(dir, 'site', 'check'), undefined)
+})
+
+test('limitFor: three times the last pass, between the floor and the fixed limit', () => {
+  const fixed = 20 * 60_000
+  assert.equal(limitFor(fixed, undefined), fixed)
+  assert.equal(limitFor(fixed, 60_000), FLOOR_MS)
+  assert.equal(limitFor(fixed, 280_000), 840_000)
+  assert.equal(limitFor(fixed, 600_000), fixed)
+  assert.equal(limitFor(3 * 60_000, 30_000), 3 * 60_000)
+  assert.equal(limitFor(20_000, 100, 1500), 1500)
+})
+
+test('clearDuration forgets one step and is quiet when there is nothing to forget', () => {
+  const dir = path.join(temp(), 'store')
+  writeDuration(dir, 'site', 'testE2e', 280_000)
+  writeDuration(dir, 'site', 'check', 30_000)
+  clearDuration(dir, 'site', 'testE2e')
+  clearDuration(dir, 'site', 'testE2e')
+  clearDuration(path.join(dir, 'absent'), 'site', 'check')
+  clearDuration(undefined, 'site', 'check')
+  assert.equal(readDuration(dir, 'site', 'testE2e'), undefined)
+  assert.equal(readDuration(dir, 'site', 'check'), 30_000)
 })

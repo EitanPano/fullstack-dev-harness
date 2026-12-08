@@ -19,6 +19,8 @@ import { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { renderConfiguration, replaceConfiguration } from './readme.mjs'
 import { defaultJobs, parseArgs, runVerify } from './verify.mjs'
+import { defaultE2eJobs, isolatedPort } from './verify/suites.mjs'
+import { cacheDir, readDuration, writeDuration } from './verify/cache.mjs'
 import { processTable } from './verify/reap.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -35,6 +37,9 @@ import { appendFileSync, existsSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 const [mode, file, text] = process.argv.slice(2)
 appendFileSync(path.resolve(import.meta.dirname, '..', 'runs.log'), mode + '\\n')
+// The API port a suite was handed, for the side-by-side e2e tests.
+const handed = [mode, file ?? '', process.env.E2E_API_PORT ?? 'unset'].join(' ')
+appendFileSync(path.resolve(import.meta.dirname, '..', 'ports.log'), handed + '\\n')
 if (mode === 'pass') console.log('3 pass\\n0 fail')
 else if (mode === 'fail') { console.log('1 fail'); process.exit(1) }
 else if (mode === 'skip') console.log('2 pass\\n1 skip\\n0 fail')
@@ -141,6 +146,7 @@ async function fixture({
   frontends = ['frontend'],
   sdk,
   e2eDependsOn = {},
+  e2eIsolated = {},
 } = {}) {
   const base = mkdtempSync(path.join(tmpdir(), 'verify-'))
   bases.push(base)
@@ -191,6 +197,7 @@ async function fixture({
     if (e2eDependsOn[dir] !== undefined) {
       lines.push(`    e2eDependsOn: [${e2eDependsOn[dir].join(', ')}]`)
     }
+    if (e2eIsolated[dir] !== undefined) lines.push(`    e2eIsolated: ${e2eIsolated[dir]}`)
     lines.push('    commands:')
     for (const [name, line] of Object.entries({ ...defaultsFor(dir), ...commands[dir] })) {
       if (line === null) continue
@@ -228,7 +235,7 @@ async function fixture({
     const text = `Branch: harness \`feat/lean-loop\`, cut from dev\nBase: ${sha} (\`dev\`)\n`
     writeFileSync(path.join(root, '.plan', '001-test.md'), text)
   }
-  return { root, base, sha }
+  return { root, base, sha, apiPort: backendPort }
 }
 
 function opts(fx, extra = {}) {
@@ -1024,6 +1031,159 @@ test('a change to a package outside a declared closure leaves that e2e reused', 
   assert.doesNotMatch(stepLine(again.lines, 'admin testE2e'), /reused/)
 })
 
+test('a package doc change re-runs that check and nothing else', async () => {
+  const fx = await fixture()
+  await runVerify(opts(fx).options)
+  mkdirSync(path.join(fx.root, 'backend', '.doc'))
+  writeFileSync(path.join(fx.root, 'backend', '.doc', 'architecture.md'), 'log\n')
+  writeFileSync(path.join(fx.root, 'backend', 'AGENTS.md'), 'rules\n')
+  const again = opts(fx, { reuse: true })
+  assert.equal((await runVerify(again.options)).exit, 0)
+  assert.doesNotMatch(stepLine(again.lines, 'backend check'), /reused/)
+  for (const step of ['backend contract', 'backend testDb', 'frontend check', 'frontend testE2e']) {
+    assert.match(stepLine(again.lines, step), /reused \(/, step)
+  }
+})
+
+test('a markdown file below the package root is code: its steps re-run', async () => {
+  const fx = await fixture()
+  await runVerify(opts(fx).options)
+  mkdirSync(path.join(fx.root, 'frontend', 'src'))
+  writeFileSync(path.join(fx.root, 'frontend', 'src', 'page.md'), 'content\n')
+  const again = opts(fx, { reuse: true })
+  assert.equal((await runVerify(again.options)).exit, 0)
+  assert.doesNotMatch(stepLine(again.lines, 'frontend testE2e'), /reused/)
+  assert.doesNotMatch(stepLine(again.lines, 'frontend contract'), /reused/)
+  assert.match(stepLine(again.lines, 'backend testDb'), /reused \(/)
+})
+
+test("a change under a dependency's tests/ leaves the dependent e2e reused", async () => {
+  const fx = await fixture()
+  await runVerify(opts(fx).options)
+  mkdirSync(path.join(fx.root, 'backend', 'tests'))
+  writeFileSync(path.join(fx.root, 'backend', 'tests', 'a.test.ts'), 'export {}\n')
+  const again = opts(fx, { reuse: true })
+  assert.equal((await runVerify(again.options)).exit, 0)
+  assert.doesNotMatch(stepLine(again.lines, 'backend check'), /reused/)
+  assert.doesNotMatch(stepLine(again.lines, 'backend testDb'), /reused/)
+  assert.match(stepLine(again.lines, 'frontend testE2e'), /reused \(/)
+  // The suite's own tests are its input.
+  mkdirSync(path.join(fx.root, 'frontend', 'tests', 'e2e'), { recursive: true })
+  writeFileSync(path.join(fx.root, 'frontend', 'tests', 'e2e', 'a.spec.ts'), 'export {}\n')
+  const third = opts(fx, { reuse: true })
+  assert.equal((await runVerify(third.options)).exit, 0)
+  assert.doesNotMatch(stepLine(third.lines, 'frontend testE2e'), /reused/)
+  assert.match(stepLine(third.lines, 'backend testDb'), /reused \(/)
+})
+
+test('--tree prints the tree a run records, runs nothing and writes nothing', async () => {
+  const fx = await fixture()
+  writeFileSync(path.join(fx.root, 'frontend', 'new.ts'), 'export const c = 1\n')
+  const lines = []
+  const only = await runVerify({ root: fx.root, tree: true, log: (line) => lines.push(line) })
+  assert.equal(only.exit, 0)
+  assert.match(lines[0], /^[0-9a-f]{40}$/)
+  assert.equal(lines.length, 1)
+  assert.equal(runs(fx).length, 0)
+  assert.equal(existsSync(path.join(fx.root, '.orchestrate')), false)
+  await runVerify(opts(fx).options)
+  assert.equal(read(fx).tree, lines[0])
+})
+
+test('parseArgs takes --tree alone or with --root', () => {
+  assert.deepEqual(parseArgs(['--tree']).tree, true)
+  assert.equal(parseArgs(['--tree', '--root', 'x']).root, 'x')
+  assert.throws(() => parseArgs(['--tree', '--plan', 'p.md']), /--tree/)
+  assert.throws(() => parseArgs(['--tree', '--reuse']), /--tree/)
+})
+
+test('a step with a short last pass is stopped at the floor, and that limit is then forgotten', async () => {
+  const fx = await fixture()
+  assert.equal((await runVerify(opts(fx).options)).exit, 0)
+  // The pass recorded its duration; the test then states one, so no clock decides the limit.
+  const store = cacheDir(fx.root)
+  assert.ok(readDuration(store, 'frontend', 'testE2e') >= 0)
+  writeDuration(store, 'frontend', 'testE2e', 100)
+  // Every other step keeps the fixed limit, however loaded the machine is.
+  for (const [dir, name] of [
+    ['backend', 'contract'],
+    ['backend', 'check'],
+    ['backend', 'testDb'],
+    ['backend', 'migrate'],
+    ['frontend', 'contract'],
+    ['frontend', 'check'],
+  ]) {
+    writeDuration(store, dir, name, 10_000)
+  }
+  const again = opts(fx, {
+    timeoutFloor: 1500,
+    timeouts: { contract: 20000, check: 20000, testDb: 20000, testE2e: 20000 },
+  })
+  const yaml = path.join(fx.root, '.fullstack', 'catalog.yaml')
+  const hang = readFileSync(yaml, 'utf8').replace(
+    'testE2e: node ../stub.mjs pass',
+    'testE2e: node ../stub.mjs hang',
+  )
+  writeFileSync(yaml, hang)
+  const { exit } = await runVerify(again.options)
+  assert.equal(exit, 1)
+  const step = read(fx).packages.frontend.testE2e
+  // Three times 100 ms is under the 1.5 s floor, and the fixed limit is 20 s.
+  assert.match(step.reason, /timed out after 2s/)
+  // A suite that grew past its scaled limit must not be stopped there on every later run.
+  assert.equal(readDuration(store, 'frontend', 'testE2e'), undefined)
+  assert.equal(readDuration(store, 'backend', 'check'), read(fx).packages.backend.check.ms)
+})
+
+test('a step with no earlier pass keeps the fixed limit', async () => {
+  const fx = await fixture({ commands: { frontend: { testE2e: 'node ../stub.mjs hang' } } })
+  const first = opts(fx, {
+    timeoutFloor: 300,
+    timeouts: { contract: 20000, check: 20000, testDb: 20000, testE2e: 1200 },
+  })
+  assert.equal((await runVerify(first.options)).exit, 1)
+  assert.match(read(fx).packages.frontend.testE2e.reason, /timed out after 1s/)
+})
+
+const runLog = (fx, slug = 'lean-loop') =>
+  readFileSync(path.join(fx.root, '.orchestrate', slug, 'verify-runs.jsonl'), 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line))
+
+test('every run appends one line to the run log, reused steps marked', async () => {
+  const fx = await fixture()
+  await runVerify(opts(fx).options)
+  writeFileSync(path.join(fx.root, 'frontend', 'app.ts'), 'export const b = 2\n')
+  await runVerify(opts(fx, { reuse: true }).options)
+  await runVerify(opts(fx, { reuse: true }).options)
+  await runVerify(opts(fx, { reuse: true, packages: ['backend'] }).options)
+  const [first, second, third, fourth] = runLog(fx)
+  assert.equal(runLog(fx).length, 4)
+  assert.equal(first.exit, 0)
+  assert.equal(first.partial, false)
+  assert.equal(first.steps['backend check'].reused, false)
+  assert.ok(first.steps['frontend testE2e'].ms >= 0)
+  assert.equal(second.steps['backend check'].reused, true)
+  assert.equal(second.steps['frontend testE2e'].reused, false)
+  assert.equal(second.tree, read(fx).tree)
+  assert.equal(third.unchanged, true)
+  assert.deepEqual(third.steps, {})
+  assert.equal(fourth.partial, true)
+})
+
+test('an exit 2 run is logged with its reason, and a log that cannot be written changes nothing', async () => {
+  const fx = await fixture({ e2eDependsOn: { frontend: ['api'] } })
+  assert.equal((await runVerify(opts(fx).options)).exit, 2)
+  const [line] = runLog(fx)
+  assert.equal(line.exit, 2)
+  assert.match(line.reason, /no package/)
+  const ok = await fixture()
+  // A directory where the log file belongs: the append fails.
+  mkdirSync(path.join(ok.root, '.orchestrate', 'lean-loop', 'verify-runs.jsonl'), { recursive: true })
+  assert.equal((await runVerify(opts(ok).options)).exit, 0)
+})
+
 // A second task in the same repository: its own plan, slug and output directory.
 const otherTask = (fx) => {
   const text = `Branch: \`feat/other-task\`, cut from dev\nBase: ${fx.sha}\n`
@@ -1626,6 +1786,141 @@ test('--jobs 1 runs one check at a time', async () => {
   assert.equal((await runVerify(opts(fx, { jobs: 1 }).options)).exit, 0)
   const spans = readFileSync(path.join(fx.base, 'spans.log'), 'utf8').trim().split('\n')
   assert.deepEqual(spans, ['start backend', 'end backend', 'start frontend', 'end frontend'])
+})
+
+// Two frontends beside a Worker, each suite isolated and starting only the API: the shape whose
+// suites may overlap. `span` logs a suite's start and end; `meet` passes only beside its sibling.
+const WORKER = 'serverless/cloudflare'
+// The isolated ports sit ten and eleven above the API's, so each fixture takes a block of its
+// own: tests run side by side, and one of them listens on such a port.
+async function freeBlock(size) {
+  const port = await freePort()
+  nextPort = port + size + 1
+  return port
+}
+const pair = async (extra = {}) =>
+  fixture({
+    nested: true,
+    frontends: ['site', 'admin'],
+    e2eDependsOn: { site: [WORKER], admin: [WORKER] },
+    e2eIsolated: { site: true, admin: true },
+    ports: [await freeBlock(12), await freePort(), await freePort()],
+    ...extra,
+  })
+const spanBoth = {
+  site: { testE2e: 'node ../stub.mjs span site' },
+  admin: { testE2e: 'node ../stub.mjs span admin' },
+}
+const inTurn = ['start site', 'end site', 'start admin', 'end admin']
+const spansOf = (fx) => readFileSync(path.join(fx.base, 'spans.log'), 'utf8').trim().split('\n')
+const handedPorts = (fx, mode) =>
+  Object.fromEntries(
+    readFileSync(path.join(fx.base, 'ports.log'), 'utf8')
+      .split('\n')
+      .map((line) => line.split(' '))
+      .filter((words) => words[0] === mode)
+      .map(([, name, port]) => [name, port]),
+  )
+
+test('two isolated suites with separate closures run at the same time, each on its own API port', async () => {
+  const commands = {
+    site: { testE2e: 'node ../stub.mjs meet site admin' },
+    admin: { testE2e: 'node ../stub.mjs meet admin site' },
+  }
+  const fx = await pair({ commands })
+  const run = await runVerify(opts(fx, { e2eJobs: 2 }).options)
+  assert.equal(run.exit, 0, JSON.stringify(run.result.packages))
+  // Catalog order: site, admin, the API. Each isolated suite's port follows its place in it.
+  const ports = handedPorts(fx, 'meet')
+  assert.deepEqual(ports, { site: String(fx.apiPort + 10), admin: String(fx.apiPort + 11) })
+  assert.equal(isolatedPort(fx.apiPort, 1), fx.apiPort + 11)
+  assert.equal(read(fx).packages.site.testE2e.apiPort, fx.apiPort + 10)
+})
+
+test('an isolated suite alone still gets its own API port; a plain one gets none', async () => {
+  const fx = await pair({ commands: spanBoth, e2eIsolated: { site: true } })
+  assert.equal((await runVerify(opts(fx, { e2eJobs: 2 }).options)).exit, 0)
+  assert.deepEqual(spansOf(fx), inTurn)
+  assert.deepEqual(handedPorts(fx, 'span'), { site: String(fx.apiPort + 10), admin: 'unset' })
+  assert.equal(read(fx).packages.admin.testE2e.apiPort, undefined)
+})
+
+test('a suite with no declared closure runs alone', async () => {
+  const fx = await pair({ commands: spanBoth, e2eDependsOn: { site: [WORKER] } })
+  assert.equal((await runVerify(opts(fx, { e2eJobs: 2 }).options)).exit, 0)
+  assert.deepEqual(spansOf(fx), inTurn)
+})
+
+test('a suite that builds another package never overlaps that package suite', async () => {
+  const fx = await pair({
+    commands: spanBoth,
+    e2eDependsOn: { site: [WORKER], admin: [WORKER, 'site'] },
+  })
+  assert.equal((await runVerify(opts(fx, { e2eJobs: 2 }).options)).exit, 0)
+  assert.deepEqual(spansOf(fx), inTurn)
+})
+
+test('--e2e-jobs 1 runs the suites in turn, still isolated', async () => {
+  const fx = await pair({ commands: spanBoth })
+  assert.equal((await runVerify(opts(fx, { e2eJobs: 1 }).options)).exit, 0)
+  assert.deepEqual(spansOf(fx), inTurn)
+  assert.equal(handedPorts(fx, 'span').admin, String(fx.apiPort + 11))
+})
+
+test('a server that still migrates its development database keeps the suites in turn', async () => {
+  // No e2eDb command: both suites would write the one migrated database.
+  const commands = { ...spanBoth, [WORKER]: { e2eDb: null } }
+  const fx = await pair({ commands })
+  assert.equal((await runVerify(opts(fx, { e2eJobs: 2 }).options)).exit, 0)
+  assert.deepEqual(spansOf(fx), inTurn)
+  assert.deepEqual(handedPorts(fx, 'span'), { site: 'unset', admin: 'unset' })
+})
+
+test('a database pinned in the environment keeps the suites in turn, with no port of their own', async () => {
+  const fx = await pair({ commands: spanBoth })
+  const env = { ...process.env, E2E_DATABASE_URL: 'postgres://app:app@127.0.0.1:5432/app_e2e' }
+  assert.equal((await runVerify(opts(fx, { e2eJobs: 2, env }).options)).exit, 0)
+  assert.deepEqual(spansOf(fx), inTurn)
+  assert.deepEqual(handedPorts(fx, 'span'), { site: 'unset', admin: 'unset' })
+})
+
+test('an E2E_API_PORT inherited from the shell never reaches a plain suite', async () => {
+  const fx = await pair({ commands: spanBoth, e2eIsolated: { site: true } })
+  const env = { ...process.env, E2E_API_PORT: '9' }
+  assert.equal((await runVerify(opts(fx, { e2eJobs: 2, env }).options)).exit, 0)
+  assert.deepEqual(handedPorts(fx, 'span'), { site: String(fx.apiPort + 10), admin: 'unset' })
+})
+
+test('a busy isolated API port refuses that suite and names it; its sibling runs', async () => {
+  // A listener on the port site's suite would be handed: ten above the API's.
+  const ports = [await freeBlock(12), await freePort(), await freePort()]
+  const port = ports[0] + 10
+  const server = net.createServer()
+  await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve))
+  try {
+    const fx = await pair({ commands: spanBoth, ports })
+    assert.equal((await runVerify(opts(fx).options)).exit, 1)
+    const { site, admin } = read(fx).packages
+    assert.match(site.testE2e.reason, new RegExp(`port ${port} \\(the API of site's suite\\)`))
+    assert.equal(admin.testE2e.ok, true)
+    assert.deepEqual(spansOf(fx), ['start admin', 'end admin'])
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+  }
+})
+
+test('a failing suite does not stop its sibling, and the run fails', async () => {
+  const commands = { site: { testE2e: 'node ../stub.mjs fail' }, admin: spanBoth.admin }
+  const fx = await pair({ commands })
+  assert.equal((await runVerify(opts(fx).options)).exit, 1)
+  assert.equal(read(fx).packages.site.testE2e.ok, false)
+  assert.equal(read(fx).packages.admin.testE2e.ok, true)
+})
+
+test('parseArgs reads --e2e-jobs; the default is a quarter of the CPUs, 1 or 2', () => {
+  assert.equal(parseArgs(['--plan', 'p.md', '--e2e-jobs', '3']).e2eJobs, 3)
+  assert.throws(() => parseArgs(['--plan', 'p.md', '--e2e-jobs', '0']), /positive integer/)
+  assert.deepEqual([2, 4, 8, 16, 64].map(defaultE2eJobs), [1, 1, 2, 2, 2])
 })
 
 test('a failed parallel check blocks the long suites; its sibling is recorded', async () => {

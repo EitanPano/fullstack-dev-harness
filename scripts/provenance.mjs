@@ -15,8 +15,8 @@ export const isFrontendDir = (dir) =>
   /^(site|platform|admin|app(-[a-z0-9]+(-[a-z0-9]+)*)?)$/.test(dir)
 
 // The generator writes the provenance file in a fixed shape, so a line scan for the facts needed
-// (deploy, and per package its template, http.port, commands and e2eDependsOn) replaces a YAML
-// dependency. `http` and `e2eDependsOn` read in both the block and the inline form.
+// (deploy, and per package its template, http.port, commands, e2eDependsOn and e2eIsolated)
+// replaces a YAML dependency. `http` and `e2eDependsOn` read in both the block and the inline form.
 export function readProvenance(file) {
   const result = { deploy: undefined, packages: [] }
   let text = ''
@@ -83,6 +83,7 @@ export function readProvenance(file) {
       folded = undefined
       if (key[1] === 'template') pkg.template = unquote(key[2])
       if (inDeps) readDeps(pkg, unquote(key[2]))
+      if (key[1] === 'e2eIsolated') pkg.e2eIsolated = unquote(key[2]) === 'true'
       if (key[1] === 'http') pkg.port = Number(/\bport:\s*(\d+)/.exec(key[2])?.[1]) || pkg.port
       continue
     }
