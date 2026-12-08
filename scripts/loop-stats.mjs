@@ -1,5 +1,6 @@
 // Measures a dev-loop run from Claude Code's own transcripts: per sub-agent minutes, tool calls
-// and tokens, then totals per slug, per model and for the driver. Read-only; it only prints.
+// and tokens, then totals per slug, per model and for the driver, and each task's gate runs from
+// its verify run log. Read-only; it only prints.
 // `node scripts/loop-stats.mjs [--project <repo dir>] [--project-dir <transcript dir>]
 // [--session <id> | --latest] [--json]`
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
@@ -7,6 +8,7 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { isMain } from './verify/main.mjs'
+import { readRuns, sumRuns } from './verify/runlog.mjs'
 
 const USAGE =
   'usage: node scripts/loop-stats.mjs [--project <repo dir>] [--project-dir <transcript dir>] ' +
@@ -161,6 +163,19 @@ export function sessionStats(projectDir, session) {
   }
 }
 
+// Per task slug, the totals of its verify run log (`.orchestrate/<slug>/verify-runs.jsonl`):
+// how many gate runs the task took and the minutes its steps executed. A task with no log, or a
+// repository with no `.orchestrate/`, adds nothing.
+export function gateStats(repo) {
+  const dir = path.join(repo, '.orchestrate')
+  const gates = {}
+  for (const slug of existsSync(dir) ? readdirSync(dir).sort() : []) {
+    const runs = readRuns(path.join(dir, slug))
+    if (runs.length > 0) gates[slug] = sumRuns(runs)
+  }
+  return gates
+}
+
 const mega = (tokens) => `${(tokens / 1e6).toFixed(2)}M`
 const kilo = (tokens) => `${(tokens / 1e3).toFixed(1)}k`
 
@@ -203,6 +218,14 @@ export function formatStats(stats) {
     `driver: ${d.minutes.toFixed(1)} min  ${d.tools} tools  ${kilo(d.outputTokens)} out  ` +
       `${mega(d.contextTokens)} context`,
   )
+  const gates = Object.entries(stats.gates ?? {})
+  if (gates.length > 0) lines.push('', 'gate runs (verify, all sessions)')
+  for (const [slug, g] of gates) {
+    lines.push(
+      `  ${slug.padEnd(24)} ${g.runs} runs  ${g.failed} failed  ` +
+        `${g.minutes.toFixed(1)} min executed  ${g.reused} steps reused`,
+    )
+  }
   return lines.join('\n')
 }
 
@@ -260,6 +283,9 @@ if (isMain(import.meta.url, process.argv[1])) {
       existsSync(path.join(projectDir, session))
     if (!found) throw new Error(`no session ${session} in ${projectDir}`)
     const stats = sessionStats(projectDir, session)
+    // The run logs live in the repository, so a transcript folder alone has none.
+    const repo = options.project ?? (options.projectDir === undefined ? process.cwd() : undefined)
+    if (repo !== undefined) stats.gates = gateStats(repo)
     console.log(options.json ? JSON.stringify(stats, null, 2) : formatStats(stats))
   } catch (error) {
     console.error(error.message)

@@ -34,6 +34,39 @@ export function writeCached(dir, pkgDir, name, entry, origin) {
   }
 }
 
+// A step's last passing duration lives beside the entries, one small file per package step, so
+// two runs never rewrite a shared file. The sweep below bounds them like any entry.
+const durationFile = (dir, pkgDir, name) => {
+  const id = createHash('sha256').update(JSON.stringify({ pkgDir, name })).digest('hex')
+  return path.join(dir, `d-${id.slice(0, 32)}.json`)
+}
+
+export function writeDuration(dir, pkgDir, name, ms) {
+  try {
+    mkdirSync(dir, { recursive: true })
+    writeJsonAtomic(durationFile(dir, pkgDir, name), { pkgDir, name, ms })
+    return true
+  } catch {
+    return false
+  }
+}
+
+// The milliseconds the step's last pass took, or undefined when none is recorded.
+export function readDuration(dir, pkgDir, name) {
+  try {
+    const { ms } = JSON.parse(readFileSync(durationFile(dir, pkgDir, name), 'utf8'))
+    return Number.isFinite(ms) && ms >= 0 ? ms : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// A hung step is stopped at three times its last pass (plan 037), never under the floor and
+// never over the fixed limit; with no earlier pass the fixed limit stands.
+export const FLOOR_MS = 5 * 60_000
+export const limitFor = (fixed, last, floor = FLOOR_MS) =>
+  last === undefined ? fixed : Math.min(fixed, Math.max(floor, 3 * last))
+
 // Deletes entries past the age limit and temp files a failed rename left; returns how many.
 // Content never looked up again is never read, so only this sweep keeps the store bounded.
 export function sweepCache(dir, now = Date.now()) {

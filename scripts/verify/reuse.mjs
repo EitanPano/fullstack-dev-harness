@@ -17,6 +17,30 @@ const hashAt = (root, tree, file) => {
   return run.ok ? run.out.trim() : MISSING
 }
 
+// A step's key leaves out what the step cannot read (plan 037):
+// - package docs (`.doc/`, package-root `*.md`) for every step but `check`, whose format gate
+//   reads every file;
+// - `tests/` of a package another suite only builds or starts.
+const isDoc = (file) => file.startsWith('.doc/') || (!file.includes('/') && file.endsWith('.md'))
+const isTest = (file) => file.startsWith('tests/')
+
+// The three hashes of one package in one tree: `full` (the subtree), `code` (no docs) and
+// `built` (no docs, no tests). A package absent from the tree is `missing` in all three.
+function variants(root, tree, dir) {
+  const full = hashAt(root, tree, dir)
+  const list = full === MISSING ? { ok: false } : git(root, ['ls-tree', '-r', '-z', `${tree}:${dir}`])
+  if (!list.ok) return { full: MISSING, code: MISSING, built: MISSING }
+  const code = createHash('sha256')
+  const built = createHash('sha256')
+  for (const line of list.out.split('\0')) {
+    const file = line.slice(line.indexOf('\t') + 1)
+    if (line === '' || isDoc(file)) continue
+    code.update(`${line}\n`)
+    if (!isTest(file)) built.update(`${line}\n`)
+  }
+  return { full, code: code.digest('hex'), built: built.digest('hex') }
+}
+
 // The key covers tracked and untracked tree content only, not environment variables (e.g.
 // `E2E_BASE_URL`, `NODE_OPTIONS`, `PYTEST_ADDOPTS`), git-ignored files the suites read (`.env*`)
 // or global tools other than the runtimes in `toolchain`. After changing any of them, run without
@@ -25,7 +49,11 @@ const hashAt = (root, tree, file) => {
 // are servers: the shared inputs include every server's contract file, the frontends' types.
 export function keyFactory(root, tree, packages, isServer, toolchain) {
   const dirs = packages.map((pkg) => pkg.dir).sort()
-  const subtree = Object.fromEntries(dirs.map((dir) => [dir, hashAt(root, tree, dir)]))
+  const subtree = Object.fromEntries(dirs.map((dir) => [dir, variants(root, tree, dir)]))
+  const hashFor = (pkg, name, dir) => {
+    if (name === 'check') return subtree[dir].full
+    return dir === pkg.dir ? subtree[dir].code : subtree[dir].built
+  }
   const shared = [
     'docker-compose.yml',
     'db',
@@ -43,7 +71,7 @@ export function keyFactory(root, tree, packages, isServer, toolchain) {
     // An e2e suite builds or starts other packages: every package unless it declares which.
     const own = name === 'testE2e' ? e2eClosure(packages, pkg.dir) : [pkg.dir]
     return {
-      packages: Object.fromEntries(own.map((dir) => [dir, subtree[dir]])),
+      packages: Object.fromEntries(own.map((dir) => [dir, hashFor(pkg, name, dir)])),
       shared: sharedHash,
       command: pkg.commands[name],
       toolchain,

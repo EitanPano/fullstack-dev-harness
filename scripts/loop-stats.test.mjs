@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import {
   encodeProjectPath,
   formatStats,
+  gateStats,
   parseArgs,
   projectDirFor,
   readTranscript,
@@ -171,6 +172,46 @@ test('formatStats prints one row per agent and the totals', () => {
   assert.match(out, /lean-loop\s+2 agents/)
   assert.match(out, /by model/i)
   assert.match(out, /driver/i)
+})
+
+// A repository whose task `lean-loop` logged three verify runs, and one task with no log.
+function gateRepo() {
+  const repo = tempRoot()
+  const step = (ms, reused = false, ok = true) => ({ ms, ok, reused })
+  const runs = [
+    { exit: 1, partial: false, steps: { 'api check': step(60_000), 'site testE2e': step(120_000, false, false) } },
+    { exit: 0, partial: false, steps: { 'api check': step(60_000, true), 'site testE2e': step(180_000) } },
+    { exit: 0, partial: false, unchanged: true, steps: {} },
+  ]
+  const dir = path.join(repo, '.orchestrate', 'lean-loop')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(path.join(dir, 'verify-runs.jsonl'), `${jsonl(runs)}{"torn`)
+  mkdirSync(path.join(repo, '.orchestrate', 'no-log'))
+  return repo
+}
+
+test('gateStats sums each task run log: runs, failures, minutes executed, steps reused', () => {
+  assert.deepEqual(gateStats(gateRepo()), {
+    'lean-loop': { runs: 3, failed: 1, executed: 3, reused: 1, minutes: 6 },
+  })
+  assert.deepEqual(gateStats(tempRoot()), {})
+})
+
+test('formatStats prints the gate runs when the repository has a run log', () => {
+  const { projectDir, session } = fixture()
+  const stats = { ...sessionStats(projectDir, session), gates: gateStats(gateRepo()) }
+  const out = formatStats(stats)
+  assert.match(out, /gate runs/)
+  assert.match(out, /lean-loop\s+3 runs\s+1 failed\s+6\.0 min executed\s+1 steps reused/)
+  assert.doesNotMatch(formatStats(sessionStats(projectDir, session)), /gate runs/)
+})
+
+test('the CLI adds the gate runs of --project to the JSON', () => {
+  const { projectDir } = fixture()
+  const args = [script, '--project', gateRepo(), '--project-dir', projectDir, '--latest', '--json']
+  const run = spawnSync(process.execPath, args, { encoding: 'utf8' })
+  assert.equal(run.status, 0, run.stderr)
+  assert.equal(JSON.parse(run.stdout).gates['lean-loop'].runs, 3)
 })
 
 test('parseArgs reads the documented flags', () => {
