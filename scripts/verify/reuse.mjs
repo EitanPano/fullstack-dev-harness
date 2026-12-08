@@ -3,12 +3,13 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { git } from './git.mjs'
+import { e2eClosure } from './graph.mjs'
+import { MISSING } from './toolchain.mjs'
 
 // The steps whose passing result a later run may reuse. `migrate` is not one of them: it
 // prepares the database the e2e run uses, so it runs exactly when a testE2e step runs.
 export const KEYED = ['contract', 'check', 'testDb', 'testE2e']
 const RESULT_FILES = ['verify.json', 'verify-partial.json']
-const MISSING = 'missing'
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 
 const hashAt = (root, tree, file) => {
@@ -18,10 +19,11 @@ const hashAt = (root, tree, file) => {
 
 // The key covers tracked and untracked tree content only, not environment variables (e.g.
 // `E2E_BASE_URL`, `NODE_OPTIONS`, `PYTEST_ADDOPTS`), git-ignored files the suites read (`.env*`)
-// or installed toolchains and browsers. After changing any of them, run without `--reuse`.
-// Builds `keyOf(pkg, name)` for one tree. `isServer` says which packages are servers: the
-// shared inputs include every server's contract file, which the frontend's types come from.
-export function keyFactory(root, tree, packages, isServer, base) {
+// or global tools other than the runtimes in `toolchain`. After changing any of them, run without
+// `--reuse`. No Base (plan 036): a result depends on the bytes, not on the branch point, so it
+// is shared across tasks. Builds `keyOf(pkg, name)` for one tree. `isServer` says which packages
+// are servers: the shared inputs include every server's contract file, the frontends' types.
+export function keyFactory(root, tree, packages, isServer, toolchain) {
   const dirs = packages.map((pkg) => pkg.dir).sort()
   const subtree = Object.fromEntries(dirs.map((dir) => [dir, hashAt(root, tree, dir)]))
   const shared = [
@@ -38,19 +40,22 @@ export function keyFactory(root, tree, packages, isServer, base) {
   for (const file of shared) digest.update(`${file}=${hashAt(root, tree, file)}\n`)
   const sharedHash = digest.digest('hex')
   return (pkg, name) => {
-    // The e2e config starts every server, so any package's change invalidates it.
-    const own = name === 'testE2e' ? dirs : [pkg.dir]
+    // An e2e suite builds or starts other packages: every package unless it declares which.
+    const own = name === 'testE2e' ? e2eClosure(packages, pkg.dir) : [pkg.dir]
     return {
       packages: Object.fromEntries(own.map((dir) => [dir, subtree[dir]])),
       shared: sharedHash,
       command: pkg.commands[name],
-      base: base ?? null,
+      toolchain,
     }
   }
 }
 
 // A package missing from the tree would match `missing` forever, so such a key is never reusable.
-export const completeKey = (key) => Object.values(key.packages).every((hash) => hash !== MISSING)
+export const completeKey = (key) =>
+  [...Object.values(key.packages), ...Object.values(key.toolchain ?? {})].every(
+    (part) => part !== MISSING,
+  )
 
 export const sameKey = (a, b) =>
   a !== undefined && b !== undefined && JSON.stringify(a) === JSON.stringify(b)

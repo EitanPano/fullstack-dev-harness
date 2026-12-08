@@ -1,13 +1,24 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import process from 'node:process'
 import { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { renderConfiguration, replaceConfiguration } from './readme.mjs'
-import { parseArgs, runVerify } from './verify.mjs'
+import { defaultJobs, parseArgs, runVerify } from './verify.mjs'
 import { processTable } from './verify/reap.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -43,6 +54,34 @@ else if (mode === 'orphan') {
   const wait = setInterval(() => {
     if (existsSync(file + '.seen') || Date.now() > until) clearInterval(wait)
   }, 100)
+} else if (mode === 'meet') {
+  // Passes only once the other step has started too: two steps run one at a time never meet.
+  const dir = path.resolve(import.meta.dirname, '..')
+  writeFileSync(path.join(dir, file + '.started'), '')
+  const until = Date.now() + 15_000
+  const wait = setInterval(() => {
+    if (existsSync(path.join(dir, text + '.started'))) {
+      clearInterval(wait)
+      console.log('1 pass\\n0 fail')
+    } else if (Date.now() > until) {
+      clearInterval(wait)
+      process.exit(1)
+    }
+  }, 50)
+} else if (mode === 'span') {
+  const log = path.resolve(import.meta.dirname, '..', 'spans.log')
+  appendFileSync(log, 'start ' + file + '\\n')
+  setTimeout(() => {
+    appendFileSync(log, 'end ' + file + '\\n')
+    console.log('1 pass\\n0 fail')
+  }, 300)
+} else if (mode === 'slowchild') {
+  // A child that must outlive a sibling step's reaping: if it is killed, this step fails.
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 1500)'], { stdio: 'ignore' })
+  child.on('exit', (code) => {
+    if (code === 0) console.log('1 pass\\n0 fail')
+    process.exit(code === 0 ? 0 : 1)
+  })
 } else if (mode === 'hang') {
   const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
   console.log('child ' + child.pid)
@@ -101,6 +140,7 @@ async function fixture({
   nested = false,
   frontends = ['frontend'],
   sdk,
+  e2eDependsOn = {},
 } = {}) {
   const base = mkdtempSync(path.join(tmpdir(), 'verify-'))
   bases.push(base)
@@ -148,6 +188,9 @@ async function fixture({
   ]
   for (const [dir, template, port] of members) {
     lines.push(`  ${dir}:`, `    template: ${template}`, '    http:', `      port: ${port}`)
+    if (e2eDependsOn[dir] !== undefined) {
+      lines.push(`    e2eDependsOn: [${e2eDependsOn[dir].join(', ')}]`)
+    }
     lines.push('    commands:')
     for (const [name, line] of Object.entries({ ...defaultsFor(dir), ...commands[dir] })) {
       if (line === null) continue
@@ -519,7 +562,8 @@ test('a full run fails when the database service exists and no package has testD
   assert.equal((await runVerify(opts(noDb).options)).exit, 0)
 })
 
-test('--reuse re-runs when the Base or the plan changed on the same tree', async () => {
+// Plan 036: a step key holds no Base, so only the whole-run shortcut depends on Base and plan.
+test('--reuse: a new Base or plan skips the whole-run shortcut, reuses every step', async () => {
   const fx = await fixture()
   const planFile = path.join(fx.root, '.plan', '001-test.md')
   const copy = path.join(fx.root, '.plan', '002-test.md')
@@ -527,13 +571,14 @@ test('--reuse re-runs when the Base or the plan changed on the same tree', async
   const reuse = (extra) => runVerify(opts(fx, { reuse: true, ...extra }).options)
   assert.equal((await reuse({ plan: '.plan/001-test.md' })).exit, 0)
   const ran = runs(fx).length
-  await reuse({ plan: '.plan/001-test.md' })
-  assert.equal(runs(fx).length, ran, 'same tree, base and plan: reused')
-  await reuse({ plan: '.plan/001-test.md', base: git(fx.root, 'rev-parse', 'HEAD') })
-  assert.ok(runs(fx).length > ran, 'a changed Base re-runs')
-  const again = runs(fx).length
-  await reuse({ plan: '.plan/002-test.md' })
-  assert.ok(runs(fx).length > again, 'a different plan re-runs')
+  assert.equal((await reuse({ plan: '.plan/001-test.md' })).reused, true, 'same tree, base, plan')
+  const head = git(fx.root, 'rev-parse', 'HEAD')
+  const rebased = await reuse({ plan: '.plan/001-test.md', base: head })
+  assert.equal(rebased.reused, undefined, 'a changed Base is a new run')
+  assert.equal(rebased.result.base, head)
+  const other = await reuse({ plan: '.plan/002-test.md' })
+  assert.equal(other.reused, undefined, 'a different plan is a new run')
+  assert.equal(runs(fx).length, ran, 'every step reused')
 })
 
 test('exit 2 with an unreadable plan still writes the JSON to --out', async () => {
@@ -896,9 +941,9 @@ test('without --reuse everything runs and the keys are still recorded', async ()
   assert.equal(runs(fx).length, ran * 2)
   assert.equal(reusedLines(again.lines).length, 0)
   const { key, reusable } = read(fx).packages.backend.check
-  assert.deepEqual(Object.keys(key), ['packages', 'shared', 'command', 'base'])
+  assert.deepEqual(Object.keys(key), ['packages', 'shared', 'command', 'toolchain'])
   assert.deepEqual(Object.keys(key.packages), ['backend'])
-  assert.equal(key.base, fx.sha)
+  assert.equal(key.toolchain.node, process.version)
   assert.equal(key.command, 'node ../stub.mjs pass')
   assert.equal(reusable, true)
 })
@@ -948,6 +993,133 @@ test('a frontend change leaves the backend steps reused and re-runs the e2e', as
   assert.doesNotMatch(reused, /testE2e/)
 })
 
+test('an e2eDependsOn entry that names no package exits 2 naming it', async () => {
+  const fx = await fixture({ e2eDependsOn: { frontend: ['backend', 'api'] } })
+  const { exit, result } = await runVerify(opts(fx).options)
+  assert.equal(exit, 2)
+  assert.match(result.reason, /frontend e2eDependsOn names api, which is no package/)
+  assert.equal(runs(fx).length, 0)
+})
+
+test('an undeclared testE2e key covers every package, a declared one its closure', async () => {
+  const frontends = ['site', 'admin']
+  const loose = await fixture({ frontends })
+  await runVerify(opts(loose).options)
+  const all = read(loose).packages.site.testE2e.key.packages
+  assert.deepEqual(Object.keys(all), ['admin', 'backend', 'site'])
+  const fx = await fixture({ frontends, e2eDependsOn: { site: ['backend'], admin: [] } })
+  await runVerify(opts(fx).options)
+  const { site, admin } = read(fx).packages
+  assert.deepEqual(Object.keys(site.testE2e.key.packages), ['backend', 'site'])
+  assert.deepEqual(Object.keys(admin.testE2e.key.packages), ['admin'])
+})
+
+test('a change to a package outside a declared closure leaves that e2e reused', async () => {
+  const fx = await fixture({ frontends: ['site', 'admin'], e2eDependsOn: { site: ['backend'] } })
+  await runVerify(opts(fx).options)
+  writeFileSync(path.join(fx.root, 'admin', 'app.ts'), 'export const b = 2\n')
+  const again = opts(fx, { reuse: true })
+  assert.equal((await runVerify(again.options)).exit, 0)
+  assert.match(stepLine(again.lines, 'site testE2e'), /reused \(/)
+  assert.doesNotMatch(stepLine(again.lines, 'admin testE2e'), /reused/)
+})
+
+// A second task in the same repository: its own plan, slug and output directory.
+const otherTask = (fx) => {
+  const text = `Branch: \`feat/other-task\`, cut from dev\nBase: ${fx.sha}\n`
+  writeFileSync(path.join(fx.root, '.plan', '002-other.md'), text)
+  return '.plan/002-other.md'
+}
+
+test('another task reuses every passing step from the project cache', async () => {
+  const fx = await fixture()
+  await runVerify(opts(fx).options)
+  const ran = runs(fx).length
+  const next = opts(fx, { reuse: true, plan: otherTask(fx) })
+  assert.equal((await runVerify(next.options)).exit, 0)
+  assert.equal(runs(fx).length, ran)
+  assert.match(stepLine(next.lines, 'backend check'), /reused \(cache: lean-loop, \d{4}-/)
+  assert.match(stepLine(next.lines, 'frontend testE2e'), /reused \(cache: lean-loop/)
+  const result = read(fx, path.join('..', 'other-task', 'verify.json'))
+  assert.equal(result.packages.backend.check.reused.cache, true)
+  assert.equal(result.packages.backend.check.reused.slug, 'lean-loop')
+  assert.equal(result.packages.backend.migrate, undefined)
+})
+
+test('without --reuse another task runs everything, and its passes refresh the cache', async () => {
+  const fx = await fixture()
+  await runVerify(opts(fx).options)
+  const ran = runs(fx).length
+  const plan = otherTask(fx)
+  await runVerify(opts(fx, { plan }).options)
+  assert.equal(runs(fx).length, ran * 2)
+  const third = opts(fx, { reuse: true, plan: '.plan/001-test.md' })
+  writeFileSync(path.join(fx.root, 'notes.md'), 'words\n')
+  await runVerify(third.options)
+  assert.equal(runs(fx).length, ran * 2)
+})
+
+test('every run sweeps expired entries from the project cache', async () => {
+  const fx = await fixture()
+  await runVerify(opts(fx).options)
+  const store = path.join(fx.root, '.git', 'fullstack-verify-cache')
+  const old = path.join(store, 'expired.json')
+  writeFileSync(old, '{}')
+  const long = Date.now() / 1000 - 31 * 24 * 60 * 60
+  utimesSync(old, long, long)
+  // A moved tree, so the run is not the whole-run shortcut, which returns before any step.
+  writeFileSync(path.join(fx.root, 'notes.md'), 'words\n')
+  await runVerify(opts(fx, { reuse: true }).options)
+  assert.equal(existsSync(old), false)
+  assert.ok(readdirSync(store).length > 0)
+})
+
+test('a failing step is not cached for another task', async () => {
+  const fx = await fixture({ commands: { backend: { testDb: 'node ../stub.mjs fail' } } })
+  assert.equal((await runVerify(opts(fx).options)).exit, 1)
+  const next = opts(fx, { reuse: true, plan: otherTask(fx) })
+  assert.equal((await runVerify(next.options)).exit, 1)
+  assert.doesNotMatch(stepLine(next.lines, 'backend testDb'), /reused/)
+  assert.match(stepLine(next.lines, 'backend check'), /reused \(cache: lean-loop/)
+})
+
+// Review I1: the whole-run shortcut answers for the runtimes too, not only tree, Base and plan.
+test('a changed toolchain on an unchanged tree is not the whole-run shortcut', async () => {
+  const fx = await fixture()
+  const at = (node) => ({ fingerprint: () => ({ node }) })
+  await runVerify(opts(fx, at('v1')).options)
+  assert.deepEqual(read(fx).toolchain, { node: 'v1' })
+  assert.equal((await runVerify(opts(fx, { reuse: true, ...at('v1') }).options)).reused, true)
+  const upgraded = await runVerify(opts(fx, { reuse: true, ...at('v2') }).options)
+  assert.equal(upgraded.reused, undefined)
+  assert.deepEqual(read(fx).toolchain, { node: 'v2' })
+})
+
+test('a changed toolchain misses, and an unreadable one is never reusable', async () => {
+  const fx = await fixture()
+  const at = (node) => ({ fingerprint: () => ({ node }) })
+  await runVerify(opts(fx, at('v1')).options)
+  writeFileSync(path.join(fx.root, 'frontend', 'app.ts'), 'export const b = 2\n')
+  const upgraded = opts(fx, { reuse: true, ...at('v2') })
+  await runVerify(upgraded.options)
+  assert.equal(reusedLines(upgraded.lines).length, 0)
+  const fy = await fixture()
+  await runVerify(opts(fy, at('missing')).options)
+  assert.equal(read(fy).packages.backend.check.reusable, false)
+})
+
+test('an e2eDependsOn the scan cannot read exits 2 naming the package', async () => {
+  const fx = await fixture()
+  const file = path.join(fx.root, '.fullstack', 'catalog.yaml')
+  const text = readFileSync(file, 'utf8')
+  const scalar = text.replace('    template: frontend/react\n', '$&    e2eDependsOn: backend\n')
+  writeFileSync(file, scalar)
+  const { exit, result } = await runVerify(opts(fx).options)
+  assert.equal(exit, 2)
+  assert.match(result.reason, /^frontend: e2eDependsOn is neither/)
+  assert.equal(runs(fx).length, 0)
+})
+
 test('a shared-input change re-runs every step', async () => {
   const fx = await fixture()
   await runVerify(opts(fx).options)
@@ -969,7 +1141,8 @@ test('a changed command line re-runs that step', async () => {
   assert.doesNotMatch(stepLine(again.lines, 'backend check'), /reused/)
 })
 
-test('a changed Base re-runs every step, the same Base reuses them', async () => {
+// Plan 036: the key holds no Base, so a new Base re-runs only the steps whose inputs changed.
+test('a changed Base reuses the unchanged steps, the same Base reuses them all', async () => {
   const fx = await fixture()
   await runVerify(opts(fx).options)
   writeFileSync(path.join(fx.root, 'backend', 'extra.ts'), 'export const e = 1\n')
@@ -978,7 +1151,10 @@ test('a changed Base re-runs every step, the same Base reuses them', async () =>
   const second = git(fx.root, 'rev-parse', '--short', 'HEAD')
   const other = opts(fx, { reuse: true, base: second })
   await runVerify(other.options)
-  assert.equal(reusedLines(other.lines).length, 0)
+  const reused = reusedLines(other.lines).join('\n')
+  assert.equal(reusedLines(other.lines).length, 2)
+  assert.match(reused, /frontend contract/)
+  assert.match(reused, /frontend check/)
   // A docs file moves the tree, so the whole-run shortcut does not answer for the third run.
   writeFileSync(path.join(fx.root, 'notes.md'), 'words\n')
   const again = opts(fx, { reuse: true, base: second })
@@ -1418,6 +1594,63 @@ test('a Compose file without a database service fails testDb and starts nothing'
   assert.equal(read(fx).packages.backend.testDb.ok, false)
   assert.match(read(fx).packages.backend.testDb.reason, /no database service/)
   assert.doesNotMatch(docker, /up -d/)
+})
+
+// Plan 036: the checks run side by side, capped by --jobs; the long suites stay serial.
+test('parseArgs reads --jobs as a positive integer; the default halves the CPUs, 1 to 4', () => {
+  assert.equal(parseArgs(['--plan', 'p.md', '--jobs', '3']).jobs, 3)
+  assert.equal(parseArgs(['--plan', 'p.md']).jobs, undefined)
+  assert.throws(() => parseArgs(['--plan', 'p.md', '--jobs', '0']), /--jobs/)
+  assert.throws(() => parseArgs(['--plan', 'p.md', '--jobs', 'x']), /--jobs/)
+  assert.deepEqual([1, 2, 3, 8, 16, 64].map(defaultJobs), [1, 1, 1, 4, 4, 4])
+  assert.equal(defaultJobs(6), 3)
+})
+
+test('--jobs 2 runs two checks at the same time', async () => {
+  const commands = {
+    backend: { check: 'node ../stub.mjs meet backend frontend' },
+    frontend: { check: 'node ../stub.mjs meet frontend backend' },
+  }
+  const fx = await fixture({ commands })
+  const run = await runVerify(opts(fx, { jobs: 2 }).options)
+  assert.equal(run.exit, 0, JSON.stringify(run.result.packages))
+  assert.deepEqual(Object.keys(read(fx).packages), ['backend', 'frontend'])
+})
+
+test('--jobs 1 runs one check at a time', async () => {
+  const commands = {
+    backend: { check: 'node ../stub.mjs span backend' },
+    frontend: { check: 'node ../stub.mjs span frontend' },
+  }
+  const fx = await fixture({ commands })
+  assert.equal((await runVerify(opts(fx, { jobs: 1 }).options)).exit, 0)
+  const spans = readFileSync(path.join(fx.base, 'spans.log'), 'utf8').trim().split('\n')
+  assert.deepEqual(spans, ['start backend', 'end backend', 'start frontend', 'end frontend'])
+})
+
+test('a failed parallel check blocks the long suites; its sibling is recorded', async () => {
+  const commands = {
+    backend: { check: 'node ../stub.mjs fail' },
+    frontend: { check: 'node ../stub.mjs span frontend' },
+  }
+  const fx = await fixture({ commands })
+  assert.equal((await runVerify(opts(fx, { jobs: 2 }).options)).exit, 1)
+  const { backend, frontend } = read(fx).packages
+  assert.equal(frontend.check.ok, true)
+  assert.equal(backend.testDb.reason, 'skipped: backend check failed')
+  assert.equal(frontend.testE2e.reason, 'skipped: backend check failed')
+})
+
+test('Windows: a check reaped while a sibling runs leaves the sibling child alive', async (t) => {
+  if (process.platform !== 'win32') return t.skip('POSIX reaps through the process group')
+  const commands = {
+    backend: { check: 'node ../stub.mjs pass' },
+    frontend: { check: 'node ../stub.mjs slowchild' },
+  }
+  const fx = await fixture({ commands })
+  const run = await runVerify(opts(fx, { jobs: 2, reap: true, reapInterval: 200 }).options)
+  assert.equal(run.exit, 0, JSON.stringify(run.result.packages))
+  assert.equal(read(fx).packages.frontend.check.ok, true)
 })
 
 test('an SDK package', async () => {

@@ -1,18 +1,23 @@
 // The gate the dev loop branches on: contract freshness, check, testDb, testE2e, the diff
 // checks and (full run) the README configuration table over one working tree, with a tree hash
 // at both ends. Exit 0 pass, 1 fail, 2 usage or environment error.
-// `node scripts/verify.mjs --plan <plan> [--package <dir>]... [--no-e2e] [--reuse]`, or
-// `[--base <commit>] --out <dir>` outside the loop.
-// With --reuse a passing step whose key (package subtree, shared inputs, command, Base) is
-// unchanged is taken from an earlier result instead of re-run. A full run with a Base also
-// writes review.diff; --round <n> --round-base <tree> adds review-fix-<n>.diff.
+// `node scripts/verify.mjs --plan <plan> [--package <dir>]... [--no-e2e] [--reuse] [--jobs <n>]`,
+// or `[--base <commit>] --out <dir>` outside the loop.
+// With --reuse a passing step whose key (package subtree, shared inputs, command, runtimes) is
+// unchanged is taken from the task's earlier result or the project cache instead of re-run; the
+// checks run side by side. A full run with a Base also writes review.diff; --round <n>
+// --round-base <tree> adds review-fix-<n>.diff.
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { kindOf, readProvenance } from './provenance.mjs'
+import { cacheDir, readCached, sweepCache, writeCached } from './verify/cache.mjs'
 import { check as hitCheck, diffChecks } from './verify/checks.mjs'
 import { addedLines, changedFiles, git, treeHash } from './verify/git.mjs'
+import { unknownDependency } from './verify/graph.mjs'
 import { isMain } from './verify/main.mjs'
+import { pool } from './verify/pool.mjs'
 import { portStatus, runCommand } from './verify/proc.mjs'
 import { readmeCheck } from './verify/readme.mjs'
 import {
@@ -29,13 +34,19 @@ import { writeReviewPackage } from './verify/review.mjs'
 import { parseRetired, retiredHits } from './verify/retired.mjs'
 import { securityFor } from './verify/security.mjs'
 import { parseSummary, tail } from './verify/summary.mjs'
+import { fingerprint } from './verify/toolchain.mjs'
 
 const MIN = 60_000
 const TIMEOUTS = { contract: 3 * MIN, check: 10 * MIN, testDb: 15 * MIN, testE2e: 20 * MIN }
 const USAGE =
   'usage: node scripts/verify.mjs --plan <plan> [--package <dir>]... [--no-e2e] [--reuse]\n' +
   '       node scripts/verify.mjs [--base <commit>] --out <dir> [--reuse]\n' +
+  '       add --jobs <n> to cap the checks run at once (default: half the CPUs, 1 to 4)\n' +
   '       add --round <n> --round-base <tree> to a full run for a fix-round review package'
+
+// The checks run at once by default: half the CPUs, at least 1 and at most 4, so four
+// type-checkers on a laptop do not run slower than one after another.
+export const defaultJobs = (cpus) => Math.min(4, Math.max(1, Math.floor(cpus / 2)))
 
 export function parseArgs(argv) {
   const options = { packages: [], noE2e: false, reuse: false }
@@ -53,7 +64,11 @@ export function parseArgs(argv) {
     else if (arg in takes) options[takes[arg]] = argv[++i]
     else if (arg === '--no-e2e') options.noE2e = true
     else if (arg === '--reuse') options.reuse = true
-    else throw new Error(`unknown argument ${arg}\n${USAGE}`)
+    else if (arg === '--jobs') {
+      const value = argv[++i] ?? ''
+      if (!/^[1-9]\d*$/.test(value)) throw new Error(`--jobs takes a positive integer\n${USAGE}`)
+      options.jobs = Number(value)
+    } else throw new Error(`unknown argument ${arg}\n${USAGE}`)
   }
   if (options.packages.includes(undefined) || Object.values(options).includes(undefined)) {
     throw new Error(`a flag is missing its value\n${USAGE}`)
@@ -100,6 +115,7 @@ export async function runVerify(options) {
   const chosen = options.packages ?? []
   // A run narrowed by --package or --no-e2e must never stand in for the full gate under --reuse.
   const partial = chosen.length > 0 || options.noE2e === true
+  const resultFile = partial ? 'verify-partial.json' : 'verify.json'
   const round = options.round === undefined ? undefined : String(options.round)
   const result = { startedAt: new Date().toISOString(), plan: options.plan, ok: false }
   // `--out` is known before the plan is read, so even an unreadable plan leaves its reason there.
@@ -109,7 +125,7 @@ export async function runVerify(options) {
     Object.assign(result, extra, { finishedAt: new Date().toISOString() })
     if (outDir !== undefined) {
       mkdirSync(outDir, { recursive: true })
-      const file = partial ? 'verify-partial.json' : 'verify.json'
+      const file = resultFile
       if (partial && result.packages !== undefined) {
         const carried = carriedPackages(outDir, result.packages)
         const merged = {}
@@ -146,6 +162,12 @@ export async function runVerify(options) {
   for (const dir of chosen) {
     if (!catalog.packages.some((pkg) => pkg.dir === dir)) return fail2(`no package ${dir}`)
   }
+  const unread = catalog.packages.find((pkg) => pkg.e2eDependsOnError !== undefined)
+  if (unread !== undefined) return fail2(`${unread.dir}: ${unread.e2eDependsOnError}`)
+  const unknown = unknownDependency(catalog.packages)
+  if (unknown !== undefined) {
+    return fail2(`${unknown.dir} e2eDependsOn names ${unknown.entry}, which is no package`)
+  }
   if (!git(root, ['rev-parse', '--git-dir']).ok) return fail2(`${root} is not a git repository`)
   const isCommit = () => git(root, ['rev-parse', '--verify', '--quiet', `${base}^{commit}`]).ok
   if (base !== undefined && !isCommit()) return fail2(`base ${base} is not a commit`)
@@ -181,11 +203,14 @@ export async function runVerify(options) {
 
   async function execute() {
     const startTree = treeHash(root)
+    // The runtimes, read once: part of every step key and of the whole-run shortcut below.
+    const toolchain = (options.fingerprint ?? fingerprint)(catalog.packages)
     // A fix round must write its package, so it never takes the whole-run shortcut.
     if (options.reuse && !partial && round === undefined) {
       try {
         const last = JSON.parse(readFileSync(path.join(outDir, 'verify.json'), 'utf8'))
-        const same = last.base === base && last.plan === options.plan
+        const same =
+          last.base === base && last.plan === options.plan && sameKey(last.toolchain, toolchain)
         if (last.ok === true && last.tree === startTree && same) {
           out(`verify: PASS (unchanged since ${last.finishedAt})`)
           return { exit: 0, result: last, reused: true }
@@ -195,7 +220,7 @@ export async function runVerify(options) {
       }
     }
 
-    Object.assign(result, { startTree, packages: {}, checks: [] })
+    Object.assign(result, { startTree, toolchain, packages: {}, checks: [] })
     // Named by template kind, not by which commands a package has. A `serverless` API is a
     // server here (contract and check first, its openapi.json feeds the frontend); only its
     // database differs, a local file.
@@ -222,18 +247,32 @@ export async function runVerify(options) {
       entry[name] = outcome
     }
     // The keys come from the start tree; the end tree's must match for a result to be reusable.
-    const startKey = keyFactory(root, startTree, catalog.packages, isApi, base)
+    const startKey = keyFactory(root, startTree, catalog.packages, isApi, toolchain)
     const sources = options.reuse ? readSources(outDir) : []
-    const lookup = (pkg, name) => findReusable(sources, pkg.dir, name, startKey(pkg, name))
+    // The project-wide store answers after the task's own files; every run writes it.
+    const shared = cacheDir(root)
+    const fromStore = (pkg, name, key) => {
+      if (!options.reuse || shared === undefined) return undefined
+      const hit = readCached(shared, pkg.dir, name, key)
+      if (hit === undefined) return undefined
+      const { slug, file, finishedAt } = hit.origin
+      return { entry: hit.entry, file, finishedAt, slug }
+    }
+    const lookup = (pkg, name) => {
+      const key = startKey(pkg, name)
+      return findReusable(sources, pkg.dir, name, key) ?? fromStore(pkg, name, key)
+    }
     const step = async (pkg, name, hit) => {
       if (hit !== undefined) {
         const reused = { file: hit.file, finishedAt: hit.finishedAt }
+        if (hit.slug !== undefined) Object.assign(reused, { cache: true, slug: hit.slug })
         const entry = { ...hit.entry, reused }
         delete entry.carried
         store(pkg, name, entry)
         const { passed, failed: bad, skipped, flaky } = hit.entry
         const counts = `${passed} passed, ${bad} failed, ${skipped} skipped`
-        const note = `reused (${hit.file}, ${hit.finishedAt})`
+        const where = hit.slug === undefined ? hit.file : `cache: ${hit.slug}`
+        const note = `reused (${where}, ${hit.finishedAt})`
         record(`${pkg.dir} ${name}`, true, `${counts}${flaky > 0 ? `, ${flaky} flaky` : ''}, ${note}`)
         return true
       }
@@ -330,9 +369,14 @@ export async function runVerify(options) {
         afterContract === startTree ? [] : changedFiles(root, startTree, afterContract, scope)
       addCheck('contract-fresh', stale.length === 0, stale.join(', '))
     }
+    // The checks run side by side (plan 036): each writes only inside its own package. A step's
+    // timeout starts when the pool starts it; the first failure in catalog order is the blocker.
+    const checked = selected.filter((pkg) => has(pkg, 'check'))
+    const jobs = options.jobs ?? defaultJobs(os.availableParallelism())
+    const passed = await pool(checked, jobs, (pkg) => step(pkg, 'check', lookup(pkg, 'check')))
     for (const pkg of selected) {
       if (has(pkg, 'check')) {
-        if (!(await step(pkg, 'check', lookup(pkg, 'check')))) blocker ??= `${pkg.dir} check`
+        if (!passed[checked.indexOf(pkg)]) blocker ??= `${pkg.dir} check`
       } else if (!partial) {
         refuse(pkg, 'check', 'no check command in .fullstack/catalog.yaml')
         blocker ??= `${pkg.dir} check`
@@ -422,15 +466,25 @@ export async function runVerify(options) {
       result.security = securityFor(files, patch)
     }
     // A step is reusable only if it passed and its inputs were the same when the run ended.
-    const endKey = keyFactory(root, endTree, catalog.packages, isApi, base)
+    const endKey = keyFactory(root, endTree, catalog.packages, isApi, toolchain)
     for (const pkg of selected) {
       for (const name of KEYED) {
         const entry = result.packages[pkg.dir]?.[name]
         if (entry?.key === undefined) continue
         entry.reusable =
           entry.ok && completeKey(entry.key) && sameKey(entry.key, endKey(pkg, name))
+        // A step taken from a result keeps its first origin, so the age limit is not refreshed.
+        if (shared === undefined || entry.reused !== undefined) continue
+        const { finishedAt } = entry
+        writeCached(shared, pkg.dir, name, entry, {
+          slug: path.basename(outDir),
+          file: resultFile,
+          finishedAt,
+          partial,
+        })
       }
     }
+    if (shared !== undefined) sweepCache(shared)
 
     if (!partial && base !== undefined) {
       const fix = round === undefined ? undefined : { n: Number(round), base: options.roundBase }

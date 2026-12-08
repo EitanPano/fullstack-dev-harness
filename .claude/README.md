@@ -18,9 +18,12 @@ replaced on an update.
    contract stage); then the backend and frontend agents work in parallel, the frontend
    regenerating its types and implementing the feature. Both test first. After e2e has captured
    the screens, the frontend agent runs a UI pass: it reads each one's three screenshots against the `ui-design` rubric and fixes what fails.
-4. `node scripts/verify.mjs --plan <plan> --reuse` runs the gates and writes
-   `.orchestrate/<slug>/verify.json` (run in the background; it can outlive a foreground
-   timeout).
+4. `node scripts/verify.mjs --plan <plan> --reuse`, in the background, runs the gates (checks in
+   parallel) into `.orchestrate/<slug>/verify.json`. A step that passed in any task is reused
+   while its inputs match (`.git/fullstack-verify-cache/`; delete it to start cold; `--jobs 1`
+   runs the checks in turn). A package's e2e re-runs on any package's change unless
+   `.fullstack/catalog.yaml` lists, under its `e2eDependsOn`, the packages its suite builds or
+   starts.
 5. One reviewer (plus a security reviewer when `verify.json` says `security.triggered`) and QA
    run in parallel. P0 and P1 findings go back to the implementer, at most two fix rounds, each
    re-reviewed on its own diff. QA adds adversarial tests, runs a UX pass over those

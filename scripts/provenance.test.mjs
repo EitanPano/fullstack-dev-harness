@@ -220,3 +220,58 @@ test('isFrontendDir takes the four types and app-<tool> only', () => {
   }
   assert.match(FRONTEND_DIRS, /site.*platform.*app-<tool>.*admin/)
 })
+
+// Plan 036: the project-written list of packages a package's e2e suite builds or starts.
+test('e2eDependsOn reads in flow and block form, undefined when absent', () => {
+  const text = [
+    'packages:',
+    '  serverless/cloudflare:',
+    '    template: serverless/cloudflare',
+    '    commands:',
+    '      check: bun run check',
+    '  site:',
+    '    template: frontend/astro',
+    '    e2eDependsOn: [serverless/cloudflare]',
+    '  admin:',
+    '    template: frontend/angular',
+    '    e2eDependsOn:',
+    '      - serverless/cloudflare',
+    "      - 'site' # built by its e2e chain",
+    '    commands:',
+    '      testE2e: bun run test:e2e',
+    '  sdk-widget:',
+    '    template: sdk/browser',
+    "    e2eDependsOn: [ 'serverless/cloudflare', \"site\" ]",
+    '  app:',
+    '    template: frontend/react',
+    '    e2eDependsOn: []',
+    '',
+  ].join('\n')
+  const byDir = Object.fromEntries(read(text).packages.map((pkg) => [pkg.dir, pkg]))
+  assert.equal(byDir['serverless/cloudflare'].e2eDependsOn, undefined)
+  assert.deepEqual(byDir.site.e2eDependsOn, ['serverless/cloudflare'])
+  assert.deepEqual(byDir.admin.e2eDependsOn, ['serverless/cloudflare', 'site'])
+  assert.deepEqual(byDir.admin.commands, { testE2e: 'bun run test:e2e' })
+  assert.deepEqual(byDir['sdk-widget'].e2eDependsOn, ['serverless/cloudflare', 'site'])
+  assert.deepEqual(byDir.app.e2eDependsOn, [])
+})
+
+// Review C1: a shape the line scan cannot read must fail loudly, never narrow to nothing.
+test('e2eDependsOn: a key-indent block reads; a scalar, split flow or empty block errs', () => {
+  const pkgs = (lines) => {
+    const head = ['packages:', '  api:', '    template: serverless/cloudflare', '  site:']
+    const text = [...head, '    template: frontend/astro', ...lines, ''].join('\n')
+    return read(text).packages.find((pkg) => pkg.dir === 'site')
+  }
+  const level = pkgs(['    e2eDependsOn:', '    - api', '    commands:', '      check: c'])
+  assert.deepEqual(level.e2eDependsOn, ['api'])
+  assert.deepEqual(level.commands, { check: 'c' })
+  for (const lines of [
+    ['    e2eDependsOn: api'],
+    ['    e2eDependsOn: [api,', '      site]'],
+    ['    e2eDependsOn:', '    commands:', '      check: c'],
+  ]) {
+    const site = pkgs(lines)
+    assert.match(site.e2eDependsOnError ?? '', /e2eDependsOn/, lines.join(' / '))
+  }
+})

@@ -34,11 +34,11 @@ The evidence is `node scripts/verify.mjs --plan <plan>`: contract freshness, `ch
 `testDb`, `testE2e` and the diff checks for every package, written to
 `.orchestrate/<slug>/verify.json`. Exit 0 passes, 1 fails, 2 is a usage or environment
 error. The driver always passes `--reuse`: when the tree equals the last passing run's, it
-exits 0 without running anything. Otherwise `--reuse` reuses, per step, a passing result whose
-key matches (the package's subtree hash, the shared inputs, the command line, the Base) and
-prints `reused (<file>, <time>)`; a failing step is never reused, and the cross-package checks
-always run. The key does not cover environment variables, git-ignored `.env*` files or
-toolchains: after changing any of them, run `verify` without `--reuse`. An implementer's
+exits 0 without running anything. Otherwise `--reuse` reuses, per step, a passing result of any task
+whose key matches (the package's subtree hash, the shared inputs, the command line, the runtime
+versions) and prints `reused (<source>, <time>)`; a failing step is never reused, and
+cross-package checks always run. The key does not cover environment variables or git-ignored
+`.env*` files: after changing either, run `verify` without `--reuse`. An implementer's
 `--package <dir>` or `--no-e2e` run is partial: it writes `verify-partial.json` (shared by
 backend and frontend) and never satisfies `--reuse` as a whole run, but its passing steps are
 reused per package. A full run also records `security: { triggered, paths }` in `verify.json`
