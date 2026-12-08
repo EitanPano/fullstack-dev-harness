@@ -120,6 +120,11 @@ Each step test-first: the red run, then the code, then both suites
   three key cases and the `loop-stats` cases were written before their code but not run red.
   The limit case first read a real duration and failed under the full suite's load; it now
   states the duration it scales.
+- 2026-12-08, review (Opus, whole branch): ship with fixes, no P0. P1 fixed test-first: a
+  step stopped at its scaled limit kept the short duration, so a suite that grew past it would
+  fail every run; a timeout under the fixed limit now forgets the duration. P2s fixed: the
+  limit case states every step's duration and is named for what it proves; the implementers'
+  Gates step says "until it exits 0" again; `e2eDb` "if any"; two lines over 100 columns.
 - 2026-12-08, build: both suites green (hooks 2916, scripts 599). Text: dev-loop 2555 → 2555
   words, `frontend.md` −4, `backend.md` −1, `qa.md` 0, `.claude/README.md` 0 (the `--jobs 1`
   note left the README; `verify`'s usage text holds it).

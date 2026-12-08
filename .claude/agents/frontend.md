@@ -39,9 +39,9 @@ importers, and list the old path there. The driver removes it.
    names all the chrome.
 5. **Gates**: `node scripts/verify.mjs --plan <plan> --package <frontend> --no-e2e --reuse`;
    on red, re-run the failing command alone (`typecheck`, `lint`, one test file or e2e spec),
-   then `verify` once more. Stop with `E2E: pending backend` when the plan has a backend stage.
+   then `verify`, until it exits 0. Stop with `E2E: pending backend` when the plan has a backend stage.
    Without one, run `node scripts/verify.mjs --plan <plan> --package <frontend> --reuse` (it
-   includes `testE2e`). The e2e suite builds the app and starts the API itself (`e2eDb`, then
+   includes `testE2e`). The e2e suite builds the app and starts the API itself (`e2eDb` if any, then
    `start`); `verify` brings the database service up. Foreground, `timeout: 600000`: ending
    your turn while it runs ends your stage. Over ten minutes is a blocker. Fix the code, never
    the test. When the
