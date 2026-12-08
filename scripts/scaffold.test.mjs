@@ -404,6 +404,24 @@ describe('several frontends', () => {
     return makeProject(catalog, top, ['--stack', 'astro-cf'])
   }
   const ADMIN = ['--frontend', 'admin=frontend/fake']
+  // Plan 036: the generator never writes e2eDependsOn; the project's line must survive a part.
+  it("keeps a project's e2eDependsOn line when it adds a frontend", () => {
+    const project = serverless()
+    const file = path.join(project, '.fullstack', 'catalog.yaml')
+    const line = '    e2eDependsOn: [serverless/cloudflare]'
+    const text = read(project, '.fullstack/catalog.yaml')
+    const owner = /\n {2}frontend:\n( {4}template: .*\n)/
+    const declared = text.replace(owner, `\n  frontend:\n$1${line}\n`)
+    assert.notEqual(declared, text)
+    writeFileSync(file, declared)
+    git(project, ['commit', '-qam', 'declare'])
+    const result = scaffold(project, ADMIN)
+    assert.equal(result.status, 0, result.err + result.out)
+    const record = read(project, '.fullstack/catalog.yaml')
+    const kept = /\n {2}frontend:\n {4}template: .*\n {4}e2eDependsOn: \[serverless\/cloudflare\]\n/
+    assert.match(record, kept)
+    assert.match(record, /\n {2}admin:\n {4}template: frontend\/fake/)
+  })
   it('adds a frontend at a typed directory', () => {
     const project = serverless()
     const before = read(project, 'frontend/src/app.txt')
