@@ -6,8 +6,15 @@
 import path from 'node:path'
 import process from 'node:process'
 
+import { logRefusal } from './run-log.mjs'
+
+// The payload readPayload parsed, so a refusal can name the call. The run-log line is evidence
+// only: logRefusal never throws, and the refusal below does not depend on it.
+let current = null
+
 export function block(message) {
   console.error(`[guardrail] ${message}`)
+  logRefusal(current, path.basename(process.argv[1] ?? ''), message)
   process.exit(2)
 }
 
@@ -33,6 +40,7 @@ export async function readPayload() {
   if (!isPlainObject(payload.tool_input)) {
     block('hook payload has no tool_input, blocking by default')
   }
+  current = payload
   return payload
 }
 
