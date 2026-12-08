@@ -20,6 +20,7 @@ import { kindOf, readProvenance } from './provenance.mjs'
 import {
   FLOOR_MS,
   cacheDir,
+  clearDuration,
   limitFor,
   readCached,
   readDuration,
@@ -93,7 +94,8 @@ export function parseArgs(argv) {
     throw new Error(`a flag is missing its value\n${USAGE}`)
   }
   if (options.tree) {
-    const alone = argv.every((arg, i) => arg === '--tree' || arg === '--root' || argv[i - 1] === '--root')
+    const allowed = (arg, i) => arg === '--tree' || arg === '--root' || argv[i - 1] === '--root'
+    const alone = argv.every(allowed)
     if (!alone) throw new Error(`--tree takes no other flag but --root\n${USAGE}`)
     return options
   }
@@ -333,6 +335,7 @@ export async function runVerify(options) {
       if (apiPort !== undefined) outcome.apiPort = apiPort
       outcome.finishedAt = new Date().toISOString()
       if (outcome.ok && shared !== undefined) writeDuration(shared, pkg.dir, name, outcome.ms)
+      if (run.timedOut && limit < fixed) clearDuration(shared, pkg.dir, name)
       store(pkg, name, outcome)
       const { passed, failed: bad, skipped } = outcome
       const counts = `${passed} passed, ${bad} failed, ${skipped} skipped`

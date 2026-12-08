@@ -1097,13 +1097,24 @@ test('parseArgs takes --tree alone or with --root', () => {
   assert.throws(() => parseArgs(['--tree', '--reuse']), /--tree/)
 })
 
-test('a step is stopped at three times its last pass, never under the floor', async () => {
+test('a step with a short last pass is stopped at the floor, and that limit is then forgotten', async () => {
   const fx = await fixture()
   assert.equal((await runVerify(opts(fx).options)).exit, 0)
   // The pass recorded its duration; the test then states one, so no clock decides the limit.
   const store = cacheDir(fx.root)
   assert.ok(readDuration(store, 'frontend', 'testE2e') >= 0)
   writeDuration(store, 'frontend', 'testE2e', 100)
+  // Every other step keeps the fixed limit, however loaded the machine is.
+  for (const [dir, name] of [
+    ['backend', 'contract'],
+    ['backend', 'check'],
+    ['backend', 'testDb'],
+    ['backend', 'migrate'],
+    ['frontend', 'contract'],
+    ['frontend', 'check'],
+  ]) {
+    writeDuration(store, dir, name, 10_000)
+  }
   const again = opts(fx, {
     timeoutFloor: 1500,
     timeouts: { contract: 20000, check: 20000, testDb: 20000, testE2e: 20000 },
@@ -1119,6 +1130,9 @@ test('a step is stopped at three times its last pass, never under the floor', as
   const step = read(fx).packages.frontend.testE2e
   // Three times 100 ms is under the 1.5 s floor, and the fixed limit is 20 s.
   assert.match(step.reason, /timed out after 2s/)
+  // A suite that grew past its scaled limit must not be stopped there on every later run.
+  assert.equal(readDuration(store, 'frontend', 'testE2e'), undefined)
+  assert.equal(readDuration(store, 'backend', 'check'), read(fx).packages.backend.check.ms)
 })
 
 test('a step with no earlier pass keeps the fixed limit', async () => {

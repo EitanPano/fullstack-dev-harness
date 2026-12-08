@@ -51,6 +51,16 @@ export function writeDuration(dir, pkgDir, name, ms) {
   }
 }
 
+// Forgets the duration: a step stopped at its scaled limit runs under the fixed one next time,
+// or a suite that grew past three times its last pass would be stopped there on every run.
+export function clearDuration(dir, pkgDir, name) {
+  try {
+    rmSync(durationFile(dir, pkgDir, name), { force: true })
+  } catch {
+    // A busy file: the next timeout tries again.
+  }
+}
+
 // The milliseconds the step's last pass took, or undefined when none is recorded.
 export function readDuration(dir, pkgDir, name) {
   try {

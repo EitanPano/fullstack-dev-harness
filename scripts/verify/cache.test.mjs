@@ -16,6 +16,7 @@ import {
   FLOOR_MS,
   MAX_AGE_MS,
   cacheDir,
+  clearDuration,
   limitFor,
   readCached,
   readDuration,
@@ -150,4 +151,16 @@ test('limitFor: three times the last pass, between the floor and the fixed limit
   assert.equal(limitFor(fixed, 600_000), fixed)
   assert.equal(limitFor(3 * 60_000, 30_000), 3 * 60_000)
   assert.equal(limitFor(20_000, 100, 1500), 1500)
+})
+
+test('clearDuration forgets one step and is quiet when there is nothing to forget', () => {
+  const dir = path.join(temp(), 'store')
+  writeDuration(dir, 'site', 'testE2e', 280_000)
+  writeDuration(dir, 'site', 'check', 30_000)
+  clearDuration(dir, 'site', 'testE2e')
+  clearDuration(dir, 'site', 'testE2e')
+  clearDuration(path.join(dir, 'absent'), 'site', 'check')
+  clearDuration(undefined, 'site', 'check')
+  assert.equal(readDuration(dir, 'site', 'testE2e'), undefined)
+  assert.equal(readDuration(dir, 'site', 'check'), 30_000)
 })

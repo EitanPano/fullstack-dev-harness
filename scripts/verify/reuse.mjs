@@ -28,7 +28,8 @@ const isTest = (file) => file.startsWith('tests/')
 // `built` (no docs, no tests). A package absent from the tree is `missing` in all three.
 function variants(root, tree, dir) {
   const full = hashAt(root, tree, dir)
-  const list = full === MISSING ? { ok: false } : git(root, ['ls-tree', '-r', '-z', `${tree}:${dir}`])
+  const listing = () => git(root, ['ls-tree', '-r', '-z', `${tree}:${dir}`])
+  const list = full === MISSING ? { ok: false } : listing()
   if (!list.ok) return { full: MISSING, code: MISSING, built: MISSING }
   const code = createHash('sha256')
   const built = createHash('sha256')
