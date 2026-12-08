@@ -1,6 +1,6 @@
 # Fewer gate runs per task: narrower step keys, no gate run for the round base, cheaper fix loops
 
-Status: active
+Status: done
 Owner: Eitan
 Approval: Eitan, 2026-12-08 ("DO EVERYTHING that reduces long wait times. also parallel e2e i guess")
 Last updated: 2026-12-08
@@ -128,3 +128,5 @@ Each step test-first: the red run, then the code, then both suites
 - 2026-12-08, build: both suites green (hooks 2916, scripts 599). Text: dev-loop 2555 → 2555
   words, `frontend.md` −4, `backend.md` −1, `qa.md` 0, `.claude/README.md` 0 (the `--jobs 1`
   note left the README; `verify`'s usage text holds it).
+- 2026-12-08, release: merged into `dev` (#117), released as harness `v1.10.0`; open: P1 (the
+  five-task measurement in a real project, on Eitan's word, read with `loop-stats`).
