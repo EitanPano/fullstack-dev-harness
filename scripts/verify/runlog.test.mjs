@@ -59,7 +59,12 @@ test('appendRun reports a log it cannot write instead of throwing', () => {
   assert.equal(appendRun(dir, runLine(result, 0)), false)
 })
 
-test('sumRuns counts runs, failures, executed minutes and reused steps', () => {
+test('sumRuns counts runs, failures, executed minutes, reused steps and the wall time', () => {
   const runs = [runLine(result, 1), runLine(result, 0)]
-  assert.deepEqual(sumRuns(runs), { runs: 2, failed: 1, executed: 4, reused: 2, minutes: 6 })
+  const { wall, ...counts } = sumRuns(runs)
+  assert.deepEqual(counts, { runs: 2, failed: 1, executed: 4, reused: 2, minutes: 6 })
+  // Steps side by side add up to more than the clock: the wall time is start to finish, per run.
+  const span = (Date.parse(result.finishedAt) - Date.parse(result.startedAt)) / 60_000
+  assert.equal(wall, 2 * span)
+  assert.equal(sumRuns([{ exit: 0, steps: {} }, { exit: 0, startedAt: 'x', steps: {} }]).wall, 0)
 })

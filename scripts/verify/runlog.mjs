@@ -53,12 +53,15 @@ export function readRuns(outDir) {
   return runs
 }
 
-// Totals of a list of runs: how many, how many failed, the minutes of steps that executed and
-// how many steps were reused instead.
+// Totals of a list of runs: how many, how many failed, the minutes of steps that executed, how
+// many steps were reused instead, and `wall`: the minutes from each run's start to its finish.
+// Steps side by side make `minutes` exceed `wall`; the wait is `wall`.
 export function sumRuns(runs) {
-  const total = { runs: runs.length, failed: 0, executed: 0, reused: 0, minutes: 0 }
+  const total = { runs: runs.length, failed: 0, executed: 0, reused: 0, minutes: 0, wall: 0 }
   for (const run of runs) {
     if (run.exit !== 0) total.failed++
+    const span = (Date.parse(run.finishedAt) - Date.parse(run.startedAt)) / 60_000
+    if (span > 0) total.wall += span
     for (const step of Object.values(run.steps ?? {})) {
       if (step.reused) total.reused++
       else {

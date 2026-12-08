@@ -178,9 +178,23 @@ test('formatStats prints one row per agent and the totals', () => {
 function gateRepo() {
   const repo = tempRoot()
   const step = (ms, reused = false, ok = true) => ({ ms, ok, reused })
+  const clock = (minutes) => ({
+    startedAt: '2026-12-08T10:00:00.000Z',
+    finishedAt: new Date(Date.parse('2026-12-08T10:00:00.000Z') + minutes * 60_000).toISOString(),
+  })
   const runs = [
-    { exit: 1, partial: false, steps: { 'api check': step(60_000), 'site testE2e': step(120_000, false, false) } },
-    { exit: 0, partial: false, steps: { 'api check': step(60_000, true), 'site testE2e': step(180_000) } },
+    {
+      ...clock(2),
+      exit: 1,
+      partial: false,
+      steps: { 'api check': step(60_000), 'site testE2e': step(120_000, false, false) },
+    },
+    {
+      ...clock(3),
+      exit: 0,
+      partial: false,
+      steps: { 'api check': step(60_000, true), 'site testE2e': step(180_000) },
+    },
     { exit: 0, partial: false, unchanged: true, steps: {} },
   ]
   const dir = path.join(repo, '.orchestrate', 'lean-loop')
@@ -190,9 +204,9 @@ function gateRepo() {
   return repo
 }
 
-test('gateStats sums each task run log: runs, failures, minutes executed, steps reused', () => {
+test('gateStats sums each task run log: runs, failures, minutes executed and waited, steps reused', () => {
   assert.deepEqual(gateStats(gateRepo()), {
-    'lean-loop': { runs: 3, failed: 1, executed: 3, reused: 1, minutes: 6 },
+    'lean-loop': { runs: 3, failed: 1, executed: 3, reused: 1, minutes: 6, wall: 5 },
   })
   assert.deepEqual(gateStats(tempRoot()), {})
 })
@@ -202,7 +216,10 @@ test('formatStats prints the gate runs when the repository has a run log', () =>
   const stats = { ...sessionStats(projectDir, session), gates: gateStats(gateRepo()) }
   const out = formatStats(stats)
   assert.match(out, /gate runs/)
-  assert.match(out, /lean-loop\s+3 runs\s+1 failed\s+6\.0 min executed\s+1 steps reused/)
+  assert.match(
+    out,
+    /lean-loop\s+3 runs\s+1 failed\s+5\.0 min waited\s+6\.0 min executed\s+1 steps reused/,
+  )
   assert.doesNotMatch(formatStats(sessionStats(projectDir, session)), /gate runs/)
 })
 

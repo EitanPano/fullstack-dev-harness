@@ -164,8 +164,8 @@ export function sessionStats(projectDir, session) {
 }
 
 // Per task slug, the totals of its verify run log (`.orchestrate/<slug>/verify-runs.jsonl`):
-// how many gate runs the task took and the minutes its steps executed. A task with no log, or a
-// repository with no `.orchestrate/`, adds nothing.
+// how many gate runs the task took, the minutes waited and the minutes its steps executed. A
+// task with no log, or a repository with no `.orchestrate/`, adds nothing.
 export function gateStats(repo) {
   const dir = path.join(repo, '.orchestrate')
   const gates = {}
@@ -222,7 +222,7 @@ export function formatStats(stats) {
   if (gates.length > 0) lines.push('', 'gate runs (verify, all sessions)')
   for (const [slug, g] of gates) {
     lines.push(
-      `  ${slug.padEnd(24)} ${g.runs} runs  ${g.failed} failed  ` +
+      `  ${slug.padEnd(24)} ${g.runs} runs  ${g.failed} failed  ${g.wall.toFixed(1)} min waited  ` +
         `${g.minutes.toFixed(1)} min executed  ${g.reused} steps reused`,
     )
   }

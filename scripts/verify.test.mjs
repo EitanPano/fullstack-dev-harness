@@ -19,6 +19,7 @@ import { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { renderConfiguration, replaceConfiguration } from './readme.mjs'
 import { defaultJobs, parseArgs, runVerify } from './verify.mjs'
+import { defaultE2eJobs, isolatedPort } from './verify/suites.mjs'
 import { cacheDir, readDuration, writeDuration } from './verify/cache.mjs'
 import { processTable } from './verify/reap.mjs'
 
@@ -36,6 +37,9 @@ import { appendFileSync, existsSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 const [mode, file, text] = process.argv.slice(2)
 appendFileSync(path.resolve(import.meta.dirname, '..', 'runs.log'), mode + '\\n')
+// The API port a suite was handed, for the side-by-side e2e tests.
+const handed = [mode, file ?? '', process.env.E2E_API_PORT ?? 'unset'].join(' ')
+appendFileSync(path.resolve(import.meta.dirname, '..', 'ports.log'), handed + '\\n')
 if (mode === 'pass') console.log('3 pass\\n0 fail')
 else if (mode === 'fail') { console.log('1 fail'); process.exit(1) }
 else if (mode === 'skip') console.log('2 pass\\n1 skip\\n0 fail')
@@ -142,6 +146,7 @@ async function fixture({
   frontends = ['frontend'],
   sdk,
   e2eDependsOn = {},
+  e2eIsolated = {},
 } = {}) {
   const base = mkdtempSync(path.join(tmpdir(), 'verify-'))
   bases.push(base)
@@ -192,6 +197,7 @@ async function fixture({
     if (e2eDependsOn[dir] !== undefined) {
       lines.push(`    e2eDependsOn: [${e2eDependsOn[dir].join(', ')}]`)
     }
+    if (e2eIsolated[dir] !== undefined) lines.push(`    e2eIsolated: ${e2eIsolated[dir]}`)
     lines.push('    commands:')
     for (const [name, line] of Object.entries({ ...defaultsFor(dir), ...commands[dir] })) {
       if (line === null) continue
@@ -229,7 +235,7 @@ async function fixture({
     const text = `Branch: harness \`feat/lean-loop\`, cut from dev\nBase: ${sha} (\`dev\`)\n`
     writeFileSync(path.join(root, '.plan', '001-test.md'), text)
   }
-  return { root, base, sha }
+  return { root, base, sha, apiPort: backendPort }
 }
 
 function opts(fx, extra = {}) {
@@ -1780,6 +1786,141 @@ test('--jobs 1 runs one check at a time', async () => {
   assert.equal((await runVerify(opts(fx, { jobs: 1 }).options)).exit, 0)
   const spans = readFileSync(path.join(fx.base, 'spans.log'), 'utf8').trim().split('\n')
   assert.deepEqual(spans, ['start backend', 'end backend', 'start frontend', 'end frontend'])
+})
+
+// Two frontends beside a Worker, each suite isolated and starting only the API: the shape whose
+// suites may overlap. `span` logs a suite's start and end; `meet` passes only beside its sibling.
+const WORKER = 'serverless/cloudflare'
+// The isolated ports sit ten and eleven above the API's, so each fixture takes a block of its
+// own: tests run side by side, and one of them listens on such a port.
+async function freeBlock(size) {
+  const port = await freePort()
+  nextPort = port + size + 1
+  return port
+}
+const pair = async (extra = {}) =>
+  fixture({
+    nested: true,
+    frontends: ['site', 'admin'],
+    e2eDependsOn: { site: [WORKER], admin: [WORKER] },
+    e2eIsolated: { site: true, admin: true },
+    ports: [await freeBlock(12), await freePort(), await freePort()],
+    ...extra,
+  })
+const spanBoth = {
+  site: { testE2e: 'node ../stub.mjs span site' },
+  admin: { testE2e: 'node ../stub.mjs span admin' },
+}
+const inTurn = ['start site', 'end site', 'start admin', 'end admin']
+const spansOf = (fx) => readFileSync(path.join(fx.base, 'spans.log'), 'utf8').trim().split('\n')
+const handedPorts = (fx, mode) =>
+  Object.fromEntries(
+    readFileSync(path.join(fx.base, 'ports.log'), 'utf8')
+      .split('\n')
+      .map((line) => line.split(' '))
+      .filter((words) => words[0] === mode)
+      .map(([, name, port]) => [name, port]),
+  )
+
+test('two isolated suites with separate closures run at the same time, each on its own API port', async () => {
+  const commands = {
+    site: { testE2e: 'node ../stub.mjs meet site admin' },
+    admin: { testE2e: 'node ../stub.mjs meet admin site' },
+  }
+  const fx = await pair({ commands })
+  const run = await runVerify(opts(fx, { e2eJobs: 2 }).options)
+  assert.equal(run.exit, 0, JSON.stringify(run.result.packages))
+  // Catalog order: site, admin, the API. Each isolated suite's port follows its place in it.
+  const ports = handedPorts(fx, 'meet')
+  assert.deepEqual(ports, { site: String(fx.apiPort + 10), admin: String(fx.apiPort + 11) })
+  assert.equal(isolatedPort(fx.apiPort, 1), fx.apiPort + 11)
+  assert.equal(read(fx).packages.site.testE2e.apiPort, fx.apiPort + 10)
+})
+
+test('an isolated suite alone still gets its own API port; a plain one gets none', async () => {
+  const fx = await pair({ commands: spanBoth, e2eIsolated: { site: true } })
+  assert.equal((await runVerify(opts(fx, { e2eJobs: 2 }).options)).exit, 0)
+  assert.deepEqual(spansOf(fx), inTurn)
+  assert.deepEqual(handedPorts(fx, 'span'), { site: String(fx.apiPort + 10), admin: 'unset' })
+  assert.equal(read(fx).packages.admin.testE2e.apiPort, undefined)
+})
+
+test('a suite with no declared closure runs alone', async () => {
+  const fx = await pair({ commands: spanBoth, e2eDependsOn: { site: [WORKER] } })
+  assert.equal((await runVerify(opts(fx, { e2eJobs: 2 }).options)).exit, 0)
+  assert.deepEqual(spansOf(fx), inTurn)
+})
+
+test('a suite that builds another package never overlaps that package suite', async () => {
+  const fx = await pair({
+    commands: spanBoth,
+    e2eDependsOn: { site: [WORKER], admin: [WORKER, 'site'] },
+  })
+  assert.equal((await runVerify(opts(fx, { e2eJobs: 2 }).options)).exit, 0)
+  assert.deepEqual(spansOf(fx), inTurn)
+})
+
+test('--e2e-jobs 1 runs the suites in turn, still isolated', async () => {
+  const fx = await pair({ commands: spanBoth })
+  assert.equal((await runVerify(opts(fx, { e2eJobs: 1 }).options)).exit, 0)
+  assert.deepEqual(spansOf(fx), inTurn)
+  assert.equal(handedPorts(fx, 'span').admin, String(fx.apiPort + 11))
+})
+
+test('a server that still migrates its development database keeps the suites in turn', async () => {
+  // No e2eDb command: both suites would write the one migrated database.
+  const commands = { ...spanBoth, [WORKER]: { e2eDb: null } }
+  const fx = await pair({ commands })
+  assert.equal((await runVerify(opts(fx, { e2eJobs: 2 }).options)).exit, 0)
+  assert.deepEqual(spansOf(fx), inTurn)
+  assert.deepEqual(handedPorts(fx, 'span'), { site: 'unset', admin: 'unset' })
+})
+
+test('a database pinned in the environment keeps the suites in turn, with no port of their own', async () => {
+  const fx = await pair({ commands: spanBoth })
+  const env = { ...process.env, E2E_DATABASE_URL: 'postgres://app:app@127.0.0.1:5432/app_e2e' }
+  assert.equal((await runVerify(opts(fx, { e2eJobs: 2, env }).options)).exit, 0)
+  assert.deepEqual(spansOf(fx), inTurn)
+  assert.deepEqual(handedPorts(fx, 'span'), { site: 'unset', admin: 'unset' })
+})
+
+test('an E2E_API_PORT inherited from the shell never reaches a plain suite', async () => {
+  const fx = await pair({ commands: spanBoth, e2eIsolated: { site: true } })
+  const env = { ...process.env, E2E_API_PORT: '9' }
+  assert.equal((await runVerify(opts(fx, { e2eJobs: 2, env }).options)).exit, 0)
+  assert.deepEqual(handedPorts(fx, 'span'), { site: String(fx.apiPort + 10), admin: 'unset' })
+})
+
+test('a busy isolated API port refuses that suite and names it; its sibling runs', async () => {
+  // A listener on the port site's suite would be handed: ten above the API's.
+  const ports = [await freeBlock(12), await freePort(), await freePort()]
+  const port = ports[0] + 10
+  const server = net.createServer()
+  await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve))
+  try {
+    const fx = await pair({ commands: spanBoth, ports })
+    assert.equal((await runVerify(opts(fx).options)).exit, 1)
+    const { site, admin } = read(fx).packages
+    assert.match(site.testE2e.reason, new RegExp(`port ${port} \\(the API of site's suite\\)`))
+    assert.equal(admin.testE2e.ok, true)
+    assert.deepEqual(spansOf(fx), ['start admin', 'end admin'])
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+  }
+})
+
+test('a failing suite does not stop its sibling, and the run fails', async () => {
+  const commands = { site: { testE2e: 'node ../stub.mjs fail' }, admin: spanBoth.admin }
+  const fx = await pair({ commands })
+  assert.equal((await runVerify(opts(fx).options)).exit, 1)
+  assert.equal(read(fx).packages.site.testE2e.ok, false)
+  assert.equal(read(fx).packages.admin.testE2e.ok, true)
+})
+
+test('parseArgs reads --e2e-jobs; the default is a quarter of the CPUs, 1 or 2', () => {
+  assert.equal(parseArgs(['--plan', 'p.md', '--e2e-jobs', '3']).e2eJobs, 3)
+  assert.throws(() => parseArgs(['--plan', 'p.md', '--e2e-jobs', '0']), /positive integer/)
+  assert.deepEqual([2, 4, 8, 16, 64].map(defaultE2eJobs), [1, 1, 2, 2, 2])
 })
 
 test('a failed parallel check blocks the long suites; its sibling is recorded', async () => {
