@@ -38,6 +38,36 @@ const PY_SWALLOWED = /^\s*except\b[^#]*\bAssertionError\b/
 
 const isTestPath = (file) => TEST_PATH.some((pattern) => pattern.test(file.replaceAll('\\', '/')))
 
+// A name a probe, a log or a leftover carries; inside a package it is stray unless the plan
+// names it.
+const SCRATCH = /\.(?:log|tmp|bak|orig|rej)$|(?:^|\/)(?:scratch|tmp|temp|debug)[^/]*(?:\/|$)/i
+const HARNESS_DIRS = [
+  '.plan', '.doc', '.claude', '.fullstack', '.github', '.cursor', 'scripts', 'db',
+]
+
+// The added files no commit needs: one at the root or in a new top-level folder, or one with a
+// scratch name, that the plan names neither by path nor by folder. Such a file belongs in
+// `.orchestrate/<plan>/scratch/`, which is git-ignored and so never listed here.
+export function strayFiles(added, planText, packageDirs) {
+  const tops = new Set([...HARNESS_DIRS, ...packageDirs.map((dir) => dir.split('/')[0])])
+  // Named means the path, or one of its folders with the trailing slash, ends there in the plan:
+  // `backend/src/api/post/` names that folder's files, not every file under `backend/`.
+  const named = (file) => {
+    const parts = file.split('/')
+    return parts.some((_, at) => {
+      const prefix = parts.slice(0, at + 1).join('/') + (at === parts.length - 1 ? '' : '/')
+      const literal = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      return new RegExp(`(?<![\\w./-])${literal}(?![\\w/-]|\\.\\w)`).test(planText)
+    })
+  }
+  return added
+    .map((file) => file.replaceAll('\\', '/'))
+    .filter((file) => {
+      const outside = !file.includes('/') || !tops.has(file.split('/')[0])
+      return (outside || SCRATCH.test(file)) && !named(file)
+    })
+}
+
 export function check(name, hits) {
   const shown = hits.slice(0, 10).map((hit) => `${hit.file}:${hit.line} ${hit.text.trim()}`)
   if (hits.length > 10) shown.push(`and ${hits.length - 10} more`)

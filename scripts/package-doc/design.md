@@ -1,11 +1,14 @@
 # Design
 
-The rules of this frontend's look. The brand every frontend shares (tone, colours, radius, type,
-density, default theme) is the root `.doc/product-definition.md › Design`; a value stated here
-wins for this frontend. Fill every `<!-- FILL: … -->` marker before the first plan that touches
-this frontend.
+<!-- form: design/1 -->
 
-Never a page inventory: a page gets a line only where it departs from a pattern.
+The rules of this frontend's look. The brand every frontend shares is the root
+`.doc/product-definition.md › Design`; a value stated here wins for this frontend. Fill every
+`<!-- FILL: … -->` marker before the first plan that touches this frontend.
+
+A decision is one table row of at most 30 words a cell; its reasons, mockups and history stay in
+the plan the row cites (`Source`: `plan NNN` or `owner, YYYY-MM-DD`). Never a page inventory: a
+page gets a row only where it departs from a pattern.
 
 ## Reference apps
 
@@ -15,6 +18,21 @@ Never a page inventory: a page gets a line only where it departs from a pattern.
 
 <!-- FILL: phone first | desktop first; the breakpoints that matter -->
 
+## Tokens
+
+The defaults are generated: this package's `AGENTS.md › Styling` names the files. `default` keeps
+one; an override names the token, its value and the plan that changed the token file.
+
+| Group | Decides | This frontend | Source |
+| --- | --- | --- | --- |
+| Colour | brand, surfaces, status colours | default | bootstrap |
+| Type | family, sizes, line heights, reading width | default | bootstrap |
+| Spacing | the scale, section gaps, page gutters | default | bootstrap |
+| Radius | the scale from the brand radius | default | bootstrap |
+| Elevation | borders and the three shadows | default | bootstrap |
+| Motion | durations, easing, reduced motion | default | bootstrap |
+| Layout | breakpoints, container width | default | bootstrap |
+
 ## Shell
 
 None yet: the first plan that adds a page decides how the frame every page shares changes
@@ -23,13 +41,21 @@ plan's `shell` line.
 
 ## Page patterns
 
-None yet. One line per pattern a page follows (list, detail, form, dashboard): its layout and its
-loading, empty and error states.
+A pattern a page follows (list, detail, form, dashboard).
+
+| Pattern | Layout | States: loading, empty, error | Source |
+| --- | --- | --- | --- |
 
 ## Components
 
-None yet. One line per shared component the product added, and when to use it.
+A shared component the product added.
+
+| Component | Use it when | Source |
+| --- | --- | --- |
 
 ## Rules
 
-None yet. One line per rule of the look a plan decided (spacing, motion, imagery, copy).
+A rule of the look a plan decided (spacing, motion, imagery, copy).
+
+| Rule | Source |
+| --- | --- |

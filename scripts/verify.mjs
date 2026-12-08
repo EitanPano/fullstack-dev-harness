@@ -28,7 +28,8 @@ import {
   writeCached,
   writeDuration,
 } from './verify/cache.mjs'
-import { check as hitCheck, diffChecks } from './verify/checks.mjs'
+import { check as hitCheck, diffChecks, strayFiles } from './verify/checks.mjs'
+import { formCheck } from './verify/forms.mjs'
 import { addedLines, changedFiles, git, treeHash } from './verify/git.mjs'
 import { unknownDependency } from './verify/graph.mjs'
 import { isMain } from './verify/main.mjs'
@@ -181,17 +182,18 @@ export async function runVerify(options) {
 
   let base = options.base
   let retired = []
+  let planText
   if (options.plan !== undefined) {
-    let text
     try {
-      text = readFileSync(path.resolve(root, options.plan), 'utf8')
+      planText = readFileSync(path.resolve(root, options.plan), 'utf8')
     } catch {
       return fail2(`cannot read the plan ${options.plan}`)
     }
-    const plan = parsePlan(text)
-    retired = parseRetired(text)
+    // A task's folder carries its plan's file name, so nothing has to derive it.
+    outDir ??= path.resolve(root, '.orchestrate', path.basename(options.plan, '.md'))
+    const plan = parsePlan(planText)
+    retired = parseRetired(planText)
     if (plan.slug === undefined) return fail2(`${options.plan} has no Branch: line with a slug`)
-    outDir ??= path.resolve(root, path.join('.orchestrate', plan.slug))
     base ??= plan.base
   }
   result.base = base
@@ -518,10 +520,23 @@ export async function runVerify(options) {
         addCheck('retired-terms', false, error.message)
       }
     }
+    const forms = formCheck(root, catalog.packages.map((pkg) => pkg.dir), scope)
+    addCheck(forms.name, forms.ok, forms.detail)
     // A partial run is the implementers' run; they cannot write README.md, so only a full
     // run checks it.
     if (!partial) {
       const c = readmeCheck(root)
+      addCheck(c.name, c.ok, c.detail)
+    }
+    // A file the change adds outside every package, or under a scratch name, is the plan's or
+    // nobody's (plan 039). Only a full run of a plan knows both the base and the plan.
+    if (!partial && base !== undefined && planText !== undefined) {
+      const diff = ['diff', '--name-only', '--no-renames', '--diff-filter=A', base, endTree]
+      const added = git(root, diff).out.split('\n').filter(Boolean)
+      const dirs = catalog.packages.map((pkg) => pkg.dir)
+      const text = 'no commit needs it: name it in the plan or move it to the task folder scratch/'
+      const stray = strayFiles(added, planText, dirs).map((file) => ({ file, line: 1, text }))
+      const c = hitCheck('no-stray-file', stray)
       addCheck(c.name, c.ok, c.detail)
     }
     const moved = endTree === startTree ? [] : changedFiles(root, startTree, endTree, scope)

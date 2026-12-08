@@ -7,19 +7,19 @@ replaced on an update.
 ## How work moves
 
 1. A task is one line in `.plan/000-backlog.md`.
-2. The orchestrator drafts the plan into `.orchestrate/<slug>/plan.md`, with a `UX` line per
-   route or SDK unit (pattern, action, states, tone) and a `shell` line for routes' chrome. You approve the
-   draft; the driver then cuts the task's branch and promotes it to
-   `.plan/NNN-YYYY-MM-DD-<slug>.md`. A plan whose `Scaffold:` line is not `none` first runs
+2. The orchestrator writes the plan as a draft at `.plan/NNN-YYYY-MM-DD-<slug>.md`, with a `UX`
+   line per route or SDK unit (pattern, action, states, tone) and a `shell` line for routes'
+   chrome. You approve it by setting its `Status:` to `active`; the driver then cuts the task's
+   branch. A plan whose `Scaffold:` line is not `none` first runs
    `scripts/scaffold.mjs` and commits its result as the task's `Base:`; from catalog v1.11.0 a
-   project may start as a frontend alone and gain a server later. While a task's implementers
-   run, the orchestrator plans the next backlog line in the background.
+   project may start as a frontend alone and gain a server later. What the run produces, and any
+   file no commit needs, stays in the git-ignored `.orchestrate/<plan>/` (its README lists it).
 3. The backend agent implements the plan's Contract and regenerates the server's contract (the
    contract stage); then the backend and frontend agents work in parallel, the frontend
    regenerating its types and implementing the feature. Both test first. After e2e has captured
    the screens, the frontend agent runs a UI pass: it reads each one's three screenshots against the `ui-design` rubric and fixes what fails.
 4. `node scripts/verify.mjs --plan <plan> --reuse`, in the background, runs the gates into
-   `.orchestrate/<slug>/verify.json`. A step that passed in any task is reused while its inputs
+   `.orchestrate/<plan>/verify.json`. A step that passed in any task is reused while its inputs
    match (`.git/fullstack-verify-cache/`; delete it to start cold): package docs count for
    `check` only, another package's `tests/` for no e2e. A package's e2e re-runs on every
    package's change unless its `e2eDependsOn` in `.fullstack/catalog.yaml` lists those it
@@ -51,11 +51,20 @@ refusal of `.env` alone proves nothing: the permission rules can refuse it with 
 
 Lanes stop accidents; they are not a sandbox. Use Claude Code's sandbox or a container.
 
+One hook is no guardrail: `record-run.mjs` runs in the background, appends one line per tool
+call and agent stop to `.orchestrate/.run/`, and never blocks. `.orchestrate/README.md › summary/`
+says what is rendered from it.
+
 ## Rules and permissions
 
 - Do not edit harness files: put project rules in `.doc/conventions.md` (every session loads it
-  and harness updates never change it), and project-wide permissions in the `permissions.allow`
-  and `permissions.deny` lists of `.claude/settings.json`, where they survive updates.
+  and harness updates never change it; one table row a rule, e.g.
+  `| code | Prices are stored in integer cents. | backend/ | plan 004 |`, at most 30 words a
+  cell). `verify`'s `doc-forms` check holds every form to its shape: the four root `.doc/`
+  files, the backlog (one task a line) and each package's `.doc/` files, whatever its kind. A
+  section the form lacks, or text past a limit, fails and names the line; the detail belongs in
+  the plan. Put project-wide permissions in the `permissions.allow` and `permissions.deny` lists
+  of `.claude/settings.json`, where they survive updates.
 - Any other `settings.json` key (project hooks, `env`, MCP enablement, `permissions.ask`) counts
   as a local edit and is lost under `--overwrite`. Keep those, and personal permissions, in
   `.claude/settings.local.json`.

@@ -39,16 +39,17 @@ The source of truth for work here; a package's versions are in its `AGENTS.md`.
 | `.claude/README.md` | The harness manual | Harness |
 | `.doc/`, `<package>/.doc/` | Product-wide docs; a package's own | Humans, bootstrap, driver; package agent |
 | `.plan/000-backlog.md` | The task queue | Humans, loop |
-| `.plan/NNN-YYYY-MM-DD-*.md` | One plan per task | Driver |
+| `.plan/NNN-YYYY-MM-DD-*.md` | One plan per task | Orchestrator, driver |
 | `.claude/` | `agents/`, `skills/`, `rules/`, `hooks/`; `harness.json`, the file manifest | Harness |
 | `catalog.lock` | The pinned catalog version; frozen in a project | Humans |
 | `.fullstack/` | `catalog.yaml` (stack, flags, commands, ports); `harness.json`, the harness version | The bootstrap |
 | `scripts/` | `verify.mjs`, `readme.mjs`, `guidance.mjs`, `harness-update.mjs`, `scaffold.mjs`, `catalog.mjs`; `bootstrap.mjs` in a fresh clone | Humans |
 | `<frontend>/`, `sdk-<name>/`, `backend/` or `serverless/<provider>/` | Generated packages | Frontend, backend agent |
 | `docker-compose.yml`, `db/` | Compose stack, database init | Backend agent |
-| `.orchestrate/<slug>/` | Per task: draft `plan.md`, reports, `ticket.md`, verify results, review diffs | The loop |
+| `.orchestrate/<plan>/` | Per plan: reports, verify results, review diffs, `scratch/`, `summary/` | The loop |
 
-Never create a `docs/` directory. `.orchestrate/` is git-ignored except its README.
+Never create a `docs/` directory. A file no commit needs goes in the git-ignored
+`.orchestrate/<plan>/scratch/`.
 
 ## Stack
 
@@ -102,7 +103,7 @@ In `.claude/rules/`: `code-style.md` (`scripts/`, hooks), `naming.md`, `ui-and-s
 Done means every item holds, with evidence.
 
 1. `node scripts/verify.mjs --plan <plan> --reuse` exits 0: each touched package's `check`
-   (and `testDb`, none skipped) and the e2e suite. Evidence: `.orchestrate/<slug>/verify.json`.
+   (and `testDb`, none skipped) and the e2e suite. Evidence: `.orchestrate/<plan>/verify.json`.
    A run with `--package` or `--no-e2e` is partial, never a substitute.
 2. Every new behaviour has a happy-path unit test and a failure or empty one, with the red run
    in the report (`Tests first:`). Every new user journey has an e2e test (with a frontend).

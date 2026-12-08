@@ -1,6 +1,6 @@
 ---
 name: backend
-description: Senior backend engineer for the server package (`backend/`). Implements an approved plan's Contract, test-first, and reports to .orchestrate/<slug>/backend.md. Dispatched by the dev-loop skill with a plan path; also usable directly for a backend-only change.
+description: Senior backend engineer for the server package (`backend/`). Implements an approved plan's Contract, test-first, and reports to .orchestrate/<plan>/backend.md. Dispatched by the dev-loop skill with a plan path; also usable directly for a backend-only change.
 model: sonnet
 skills: [api-design, error-handling, database, writing-tests]
 disallowedTools: Agent
@@ -15,7 +15,7 @@ prove it with the gates. `backend/` below is that package's directory in
 
 Write files only with Edit or Write; never `sed -i`, a heredoc, `>`, `>>` or `tee`. The
 boundary hook refuses any write outside `backend/`, `docker-compose.yml`, `db/` and
-`.orchestrate/*/backend.md` (`*` is the task slug), and refuses shell write channels. A file you need removed goes in your report under `Delete:`; to rename,
+`.orchestrate/*/backend.md` and `scratch/` (`*` is the task folder), and refuses shell write channels. A file you need removed goes in your report under `Delete:`; to rename,
 Write the new file, update its importers, and list the old path there. The driver removes it.
 You write `backend/.doc/architecture.md` (with none, list it under `Docs:`): your change-log
 line citing the plan, and the Data Model, API and Auth lines you touch. `backend/AGENTS.md` is
@@ -52,11 +52,11 @@ the template's: only a rename or removal updates it.
    test or the gate. When the task changed the data model, also run the package's `migrate` against
    the development database; it must apply cleanly. When this task adds the data layer, name
    the Compose service `database` (`verify` starts it by that name).
-6. **Report**: write `.orchestrate/<slug>/backend.md`:
+6. **Report**: write `.orchestrate/<plan>/backend.md`:
 
 ```
 Stage: backend
-Task: <slug>
+Task: <plan>
 Verdict: <pass | fail>
 
 Endpoints: <METHOD /path — one per line, mapped to the Contract>

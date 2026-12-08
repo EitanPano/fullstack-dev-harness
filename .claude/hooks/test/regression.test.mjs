@@ -231,12 +231,23 @@ for (const tool of ['Write', 'Edit']) {
   lane(tool, 'backend/src/x.ts', 'qa', true)
   lane(tool, '.plan/001-x.md', 'orchestrator', true)
   lane(tool, '.plan/000-backlog.md', 'orchestrator', true)
-  lane(tool, '.plan/017-2026-10-30-x.md', 'orchestrator', true)
+  // A plan is born in .plan/ (plan 039): a numbered, dated file, never the backlog.
+  lane(tool, '.plan/417-2026-10-30-x.md', 'orchestrator', false)
+  lane(tool, '.plan/417-2026-10-30-x.md', 'backend', true)
+  lane(tool, '.plan/417-2026-10-30-x.txt', 'orchestrator', true)
+  lane(tool, '.plan/sub/417-2026-10-30-x.md', 'orchestrator', true)
   lane(tool, '.orchestrate/../plan.md', 'orchestrator', true)
   // The shared matcher folds case on win32 only.
-  lane(tool, '.orchestrate/x/PLAN.md', 'orchestrator', process.platform !== 'win32')
+  lane(tool, '.orchestrate/x/TICKET.md', 'orchestrator', process.platform !== 'win32')
   lane(tool, 'backend/src/x.ts', 'orchestrator', true)
-  lane(tool, '.orchestrate/016-visual-loop/plan.md', 'orchestrator', false)
+  lane(tool, '.orchestrate/016-visual-loop/plan.md', 'orchestrator', true)
+  // Every role keeps a file no commit needs in its task's scratch folder.
+  for (const role of ['backend', 'frontend', 'qa', 'orchestrator', 'reviewer']) {
+    lane(tool, '.orchestrate/016-visual-loop/scratch/probe.mjs', role, false)
+    lane(tool, '.orchestrate/016-visual-loop/scratch/deep/a.json', role, false)
+    lane(tool, '.orchestrate/scratch/probe.mjs', role, true)
+    lane(tool, '.orchestrate/016-visual-loop/scratch/../verify.json', role, true)
+  }
   lane(tool, '.orchestrate/016-visual-loop/ticket.md', 'orchestrator', false)
   lane(tool, 'frontend/src/x.ts', 'orchestrator', true)
   lane(tool, '.orchestrate/016-visual-loop/backend.md', 'orchestrator', true)
