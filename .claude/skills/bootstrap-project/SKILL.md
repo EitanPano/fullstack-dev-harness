@@ -64,8 +64,9 @@ names, roles or password rule is a gap:
 ### With no brief (section by section)
 
 Open `.doc/product-definition.md`. For each `<!-- FILL: … -->` marker, in order, ask one question
-at a time and replace the marker with the answer, in the user's words. Suggest a default only
-when they ask.
+at a time and replace the marker with the answer, in the user's words. A line that already
+holds a value ("confirm or change") is the template's default: show it and keep it on a yes.
+Elsewhere suggest a default only when they ask.
 
 - Ask the `Frontends` row and the `Server:` line with the form (section 2 uses
   them). Propose the row's directory: Search and sharing "yes" is `site`, or
@@ -292,9 +293,9 @@ Do each item; the dev loop refuses to start until the last one holds.
    and Problem Statement, and `<!-- readme:features -->` with Features: the in-scope capabilities
    from Product Scope, one line each, written `- <capability> (planned)`;
    the dev loop removes the ` (planned)` suffix when a task delivers the capability.
-4. **Change Log.** Replace its `None yet.` in each `<package>/.doc/architecture.md` with
-   `- <YYYY-MM-DD>: initial architecture accepted; <its template id>` (the server's adds
-   `, deploy <mode>, <engine or in-memory store>`). Later entries go above it (newest first).
+4. **Change Log.** Add the first row to the table in each `<package>/.doc/architecture.md`:
+   `| <YYYY-MM-DD> | bootstrap | initial architecture accepted; <its template id> |` (the
+   server's adds `, deploy <mode>, <engine or in-memory store>`). Later rows go above it.
 5. **Ready to plan.** Three markers may stay open, each until its own decision: the production
    `TRUST_PROXY` (the user's to decide, the `deployment` skill), the production target, and Data
    migrations when no provider was chosen. Every other marker, in either folder, holds an answer. "Decide later" is

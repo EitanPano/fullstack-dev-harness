@@ -1,19 +1,19 @@
 # The scaffold step
 
-Read this when the plan's `Scaffold:` is not `none`: right after the branch is cut, before the
-draft is copied to `.plan/`. The arguments are in the draft, `.orchestrate/<slug>/plan.md`.
+Read this when the plan's `Scaffold:` is not `none`: right after the branch is cut, before
+`Base:` is written. The arguments are in the plan.
 
-1. Run `node scripts/scaffold.mjs <the line's arguments> --slug <slug>`. The driver does every
-   step; no role agent runs before the draft is promoted.
+1. Run `node scripts/scaffold.mjs <the line's arguments> --slug <plan>`. The driver does every
+   step; no role agent runs before the plan has its `Base:`.
 2. Exit 0: fill the table and README blocks, run
-   `node scripts/verify.mjs --out .orchestrate/<slug>/scaffold`, then ask for the commit (under
+   `node scripts/verify.mjs --out .orchestrate/<plan>/scaffold`, then ask for the commit (under
    delegated approval, make it) with the line the script printed. The plan's `Base:` is that
    commit.
-3. Exit 1: `.orchestrate/<slug>/scaffold/conflicts.md` lists the conflicts. With markers, keep the
+3. Exit 1: `.orchestrate/<plan>/scaffold/conflicts.md` lists the conflicts. With markers, keep the
    product's change and take the part's. A line without markers (deleted here and changed by the
    part, binary, add/add) is a keep-or-delete decision; the part's copy is at
-   `.orchestrate/<slug>/scaffold/next/<path>`. Tick each line `- [x]`, then run
-   `node scripts/scaffold.mjs --complete --slug <slug>` (plus `--templates <path>` if the run had
+   `.orchestrate/<plan>/scaffold/next/<path>`. Tick each line `- [x]`, then run
+   `node scripts/scaffold.mjs --complete --slug <plan>` (plus `--templates <path>` if the run had
    it). It refuses leftover `<<<<<<< project` or `>>>>>>> next` lines and unticked lines. Then
    go on as in step 2.
 4. Exit 3: a command failed. If the generator failed, nothing was written: fix it and rerun. If

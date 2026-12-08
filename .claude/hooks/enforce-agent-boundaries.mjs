@@ -8,6 +8,8 @@
 //   program) is refused too, except for orchestrator and reviewer. Scripts like
 //   `bun run format` pass.
 // - WRITE_LANES owns who writes where; the agent prompts repeat it and lose on conflict.
+import fs from 'node:fs'
+import path from 'node:path'
 import process from 'node:process'
 
 import {
@@ -37,18 +39,22 @@ import {
 import { recordedLanes } from './lib/lanes.mjs'
 
 // A lane ending in `/` is a directory prefix; anything else is one exact file. In a lane a `*`
-// segment is one task folder: any single segment but an empty one, `.` or `..`.
+// segment is one task folder: any single segment but an empty one, `.` or `..`. The segment
+// `<plan>.md` is one numbered plan file, never the backlog (`000-…`).
+// Every role may write a file no commit needs under its task's `scratch/` (plan 039).
+const SCRATCH = '.orchestrate/*/scratch/'
+const PLAN_FILE = /^(?!000-)\d{3,}-\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]*\.md$/
 const WRITE_LANES = {
   // The data-layer task (database skill) adds its Compose service and db/init.sql.
-  backend: ['backend/', 'docker-compose.yml', 'db/', '.orchestrate/*/backend.md'],
-  frontend: ['frontend/', '.orchestrate/*/frontend.md'],
+  backend: ['backend/', 'docker-compose.yml', 'db/', '.orchestrate/*/backend.md', SCRATCH],
+  frontend: ['frontend/', '.orchestrate/*/frontend.md', SCRATCH],
   // QA may add coverage but never feature source.
-  qa: ['.orchestrate/*/qa.md', 'frontend/tests/', 'backend/tests/'],
-  // The orchestrator writes plan drafts and tickets under .orchestrate/; the driver promotes
-  // a draft into .plan/. It never touches application code.
-  orchestrator: ['.orchestrate/*/plan.md', '.orchestrate/*/ticket.md'],
+  qa: ['.orchestrate/*/qa.md', 'frontend/tests/', 'backend/tests/', SCRATCH],
+  // The orchestrator writes a plan draft straight into .plan/ (`planRefusal` below keeps it to
+  // drafts) and the ticket record. It never touches application code.
+  orchestrator: ['.plan/<plan>.md', '.orchestrate/*/ticket.md', SCRATCH],
   // Reviewers read everything and write their reports.
-  reviewer: ['.orchestrate/*/review.md', '.orchestrate/*/review-security.md'],
+  reviewer: ['.orchestrate/*/review.md', '.orchestrate/*/review-security.md', SCRATCH],
   // Generic implementers (superpowers, ad-hoc dispatch) are not role agents: unrestricted,
   // so a clone works out of the box. Remove this line to force every writer into a lane.
   'general-purpose': '*'
@@ -133,6 +139,8 @@ const { rel, escapes } = toProjectRelative(rawPath, root, sessionCwd(payload) ??
 if (escapes || !effective.some(lane => matchesLane(rel, lane))) {
   block(`"${role}" may not write "${rel || rawPath}". Allowed: ${effective.join(', ')}`)
 }
+const refused = matchesLane(rel, '.plan/<plan>.md') ? planRefusal(payload, root, rel) : null
+if (refused !== null) block(`"${role}" may not write "${rel}": ${refused}`)
 
 allow()
 
@@ -260,6 +268,32 @@ function firstString(...values) {
   return values.find(value => typeof value === 'string') ?? ''
 }
 
+// Approval is the human's edit of `Status:` (writing-plans). A role that may write a plan file
+// may therefore write a draft only: never over a plan that left `draft` or `blocked`, and
+// never text that sets another status. An unreadable existing file is refused, not guessed.
+function planRefusal(payload, root, rel) {
+  const input = payload.tool_input ?? {}
+  const edits = Array.isArray(input.edits) ? input.edits.map(edit => edit?.new_string) : []
+  const status = /^[ \t>*_-]*Status[*_]*:[ \t*_`]*([A-Za-z]+)/gim
+  const statuses = text => [...text.matchAll(status)].map(match => match[1].toLowerCase())
+  const sets = [input.content, input.new_string, ...edits]
+    .filter(value => typeof value === 'string')
+    .flatMap(statuses)
+    .find(value => value !== 'draft' && value !== 'blocked')
+  if (sets !== undefined) {
+    return `a plan is written as draft or blocked, not "${sets}"; a human approves it`
+  }
+  const file = path.join(root, rel)
+  if (!fs.existsSync(file)) return null
+  try {
+    const current = statuses(fs.readFileSync(file, 'utf8'))[0]
+    if (current === 'draft' || current === 'blocked') return null
+    return `it is ${current ?? 'a plan with no Status line'}, and only a draft may be rewritten`
+  } catch {
+    return 'the existing plan could not be read'
+  }
+}
+
 function matchesLane(rel, lane) {
   const parts = fold(rel).split('/')
   const want = fold(lane).split('/')
@@ -271,6 +305,8 @@ function matchesLane(rel, lane) {
       (prefix && i === want.length - 1) ||
       (segment === '*'
         ? parts[i] !== '' && parts[i] !== '.' && parts[i] !== '..'
-        : segment === parts[i])
+        : segment === '<plan>.md'
+          ? PLAN_FILE.test(parts[i])
+          : segment === parts[i])
   )
 }

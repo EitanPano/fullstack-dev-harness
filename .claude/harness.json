@@ -26,6 +26,7 @@
       "!scripts/verify/*.test.mjs",
       "scripts/provenance.mjs",
       "scripts/loop-stats.mjs",
+      "scripts/run-summary.mjs",
       "scripts/guidance.mjs",
       "scripts/manifest.mjs",
       "scripts/readme.mjs",

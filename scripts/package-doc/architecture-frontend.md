@@ -1,5 +1,7 @@
 # Architecture
 
+<!-- form: architecture-frontend/1 -->
+
 What the product put in this frontend. Its layers, import direction and where an addition goes
 are in this package's `AGENTS.md`; what is true for the whole product is in the root
 `.doc/architecture.md`. Fill every `<!-- FILL: … -->` marker before the first plan that touches
@@ -7,12 +9,17 @@ this frontend.
 
 ## Routes
 
-None yet. One line per route or gated group: its path, who may open it, the page it renders.
+A route or a gated group.
+
+| Route | Who may open it | Page |
+| --- | --- | --- |
 
 ## State
 
-None yet. One line per piece of client-side state that outlives a page: what it holds and where
-it is kept.
+Client-side state that outlives a page.
+
+| State | Holds | Kept in |
+| --- | --- | --- |
 
 ## Roles
 
@@ -20,7 +27,8 @@ it is kept.
 
 ## Change Log
 
-One line per task that changes this frontend, citing its plan. The description stays in the
-plan. Newest first.
+One row per task that changes this frontend, newest first: at most 25 words, the description stays
+in the plan.
 
-None yet.
+| Date | Plan | Change |
+| --- | --- | --- |

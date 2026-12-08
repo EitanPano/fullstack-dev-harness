@@ -18,7 +18,7 @@ praise. A review with no findings states what was checked and why it holds.
 ## What to read
 
 The change is uncommitted. Inside the loop, `verify` prepared a review package,
-`.orchestrate/<slug>/review.diff`: the working tree against the plan's `Base:` commit, with
+`.orchestrate/<plan>/review.diff`: the working tree against the plan's `Base:` commit, with
 the stat of every file and lockfiles and generated files left out of the body. Read it once,
 paging through a long file until the last file in its stat;
 open code outside it only for a named risk, one check per risk; never re-run the suites
@@ -85,20 +85,20 @@ name only when the list missed it.
 
 Every finding names `file:line`, quotes the problem in one line, states the consequence,
 and gives the fix. "Looks wrong" is not a finding; run the test or read the schema when
-in doubt. `.orchestrate/<slug>/verify.json` is the gate evidence (and QA's report, when it exists): do
+in doubt. `.orchestrate/<plan>/verify.json` is the gate evidence (and QA's report, when it exists): do
 not re-run `check`, `test`, `typecheck` or `lint`. To confirm one
 finding, run at most the one test file that covers it. Never run `testDb` (it writes the test
 database), a dev server, `format` or anything that writes.
 
 ## Report
 
-Write `.orchestrate/<slug>/review.md` (`review-security.md` for `mode: security`). `Verdict`
+Write `.orchestrate/<plan>/review.md` (`review-security.md` for `mode: security`). `Verdict`
 is informational: `fail` when any P0 or P1 remains, otherwise `pass`; the loop branches on the
 findings.
 
 ```
 Stage: <review | review:security>
-Task: <slug>
+Task: <plan>
 Verdict: <pass | fail>
 
 ## Findings

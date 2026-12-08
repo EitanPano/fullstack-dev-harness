@@ -17,12 +17,13 @@ fill it; invent no other shape.
    `.doc/architecture.md`, `.doc/glossary.md` (names) and the touched packages' `.doc/` files.
 3. If any section you depend on still holds a `<!-- FILL: … -->` marker, do not plan.
    Write a one-line plan whose only content is `Status: blocked` plus the marker you need
-   answered, to the draft path `.orchestrate/<slug>/plan.md`, and say so.
+   answered, at the plan's path, and say so.
 
 ## Filename
 
 `NNN-YYYY-MM-DD-<topic>.md` with a sequential prefix: `001`, `002`, `003`.
-Example: `.plan/003-2026-08-03-comment-thread.md`.
+Example: `.plan/003-2026-08-03-comment-thread.md`. A plan is written there from its first
+draft; nothing is drafted elsewhere and copied in.
 
 ## Required metadata
 
@@ -30,8 +31,8 @@ Example: `.plan/003-2026-08-03-comment-thread.md`.
 Status: draft | active | done | superseded | blocked
 Owner:
 Last updated: YYYY-MM-DD
-Branch: feat/<slug>   (the driver writes it at promotion)
-Base: <commit>   (the driver writes it at promotion: the commit the branch was cut from)
+Branch: feat/<slug>   (the driver writes it when it cuts the branch)
+Base: <commit>   (the driver writes it then: the commit the branch was cut from)
 Stages: backend, frontend, qa   (omit backend for a stack:frontend task, frontend for a stack:backend task)
 Retired: `<exact name or path>`, … | none   (product tasks; see below)
 Scaffold: <scaffold.mjs arguments> | none
@@ -50,9 +51,6 @@ frontend; a frontend: `--frontend <dir>=frontend/<id>` (`Frontends` row); an SDK
 `--sdk sdk-<name>=sdk/browser`; a flag:
 `--flag <name>=true`; a capability: `--capability <kind>=<id>`); else `none`. Stack ids: the
 catalog's `index.yaml`.
-
-The driver promotes the draft to `.plan/NNN-YYYY-MM-DD-<slug>.md`, with the next free number,
-and writes `Base:` when it cuts the task's branch.
 
 New plans start as `Status: draft`. Only the human flips a plan to `active`, by editing
 the file. The review and QA stages run in parallel after the implementation stages and are not
@@ -100,7 +98,8 @@ In this order, with these exact headings:
 - Every `Open Questions` item ends with `Recommended: <answer>`.
 - The approver's answer goes directly under its question as blockquote lines (`> <answer>`). The
   size caps count the plan without them: `grep -vc '^[[:space:]]*> ' <plan>`.
-- Generated artifacts belong in `.orchestrate/`. Never create a `docs/` directory.
+- What a run generates, and any file no commit needs, belongs in `.orchestrate/<plan>/`
+  (`<plan>`: the plan's file name without `.md`). Never create a `docs/` directory.
 - Respect the task's markers: a `stack:frontend` task plans no backend work; a `stack:backend` task plans no frontend work.
 
 ## Sizing a product task

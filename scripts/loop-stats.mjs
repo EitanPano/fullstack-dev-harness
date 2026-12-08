@@ -163,7 +163,7 @@ export function sessionStats(projectDir, session) {
   }
 }
 
-// Per task slug, the totals of its verify run log (`.orchestrate/<slug>/verify-runs.jsonl`):
+// Per task folder, the totals of its verify run log (`.orchestrate/<plan>/verify-runs.jsonl`):
 // how many gate runs the task took, the minutes waited and the minutes its steps executed. A
 // task with no log, or a repository with no `.orchestrate/`, adds nothing.
 export function gateStats(repo) {

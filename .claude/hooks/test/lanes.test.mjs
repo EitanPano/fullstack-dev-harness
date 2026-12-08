@@ -42,11 +42,11 @@ function project(catalog) {
   return root
 }
 
-function verdict(root, role, rel, tool = 'Write') {
+function verdict(root, role, rel, tool = 'Write', input = { content: 'x' }) {
   const payload = {
     cwd: root,
     tool_name: tool,
-    tool_input: { file_path: path.join(root, rel), content: 'x' },
+    tool_input: { file_path: path.join(root, rel), ...input },
     agent_type: role
   }
   const env = { ...process.env, CLAUDE_PROJECT_DIR: root }
@@ -269,8 +269,39 @@ test('reviewer and orchestrator gain nothing from a record', () => {
     ['reviewer', 'frontend/src/x', false],
     ['orchestrator', 'serverless/cloudflare/x', false],
     ['reviewer', '.orchestrate/t/review.md', true],
-    ['orchestrator', '.orchestrate/t/plan.md', true]
+    ['orchestrator', '.orchestrate/t/ticket.md', true],
+    ['orchestrator', '.orchestrate/t/plan.md', false],
+    ['orchestrator', '.plan/040-2026-12-09-x.md', true],
+    ['orchestrator', '.plan/000-backlog.md', false],
+    ['qa', '.orchestrate/040-2026-12-09-x/scratch/probe.mjs', true]
   ])
+})
+
+// Approval is the human's edit of `Status:`, so the orchestrator writes drafts only.
+test('the orchestrator writes a draft, never an approved plan or an approval', () => {
+  const root = project(BARE)
+  const plan = '.plan/040-2026-12-09-x.md'
+  fs.mkdirSync(path.join(root, '.plan'))
+  const write = (tool, input) => verdict(root, 'orchestrator', plan, tool, input)
+  const draft = '# X\n\nStatus: draft\n'
+  assert.equal(write('Write', { content: draft }).allowed, true)
+  assert.equal(write('Write', { content: '# X\n\nStatus: blocked\n' }).allowed, true)
+  const approval = write('Write', { content: '# X\n\nStatus: active\n' })
+  assert.equal(approval.allowed, false)
+  assert.match(approval.stderr, /written as draft or blocked, not "active"; a human approves it/)
+  const done = { old_string: 'Status: draft', new_string: 'Status: done' }
+  assert.equal(write('Edit', done).allowed, false)
+  const edits = [{ old_string: 'a', new_string: 'b' }, { old_string: 'c', new_string: '**Status:** active' }]
+  assert.equal(write('MultiEdit', { edits }).allowed, false)
+
+  fs.writeFileSync(path.join(root, plan), draft)
+  assert.equal(write('Edit', { old_string: 'X', new_string: 'Y' }).allowed, true)
+  fs.writeFileSync(path.join(root, plan), '# X\n\nStatus: active\n')
+  const over = write('Edit', { old_string: 'X', new_string: 'Y' })
+  assert.equal(over.allowed, false)
+  assert.match(over.stderr, /it is active, and only a draft may be rewritten/)
+  fs.writeFileSync(path.join(root, plan), '# X\n')
+  assert.equal(write('Write', { content: draft }).allowed, false)
 })
 
 test('an unknown role gains nothing and the catalog is read from the project root only', () => {

@@ -7,9 +7,10 @@ paths: ["frontend/**", "site/**", "platform/**", "admin/**", "app/**", "app-*/**
 Applies to every frontend package.
 
 - Design tokens are semantic CSS variables (a colour set that includes success, warning and
-  info; spacing on a 4 px base; type; radius), generated from the brand. The package's
+  info; spacing on a 4 px base; type; radius; elevation; motion), generated from the brand. The package's
   `AGENTS.md › Styling` names the file and the helpers that expose them. A component uses
-  those helpers only, never a literal colour or size.
+  those helpers only, never a literal colour, size, duration or easing; a value the set lacks is
+  added to the token file by plan and recorded in `<frontend>/.doc/design.md › Tokens`.
 - One toast library and one icon set per package, concise action-oriented toasts, the same
   icon for the same concept everywhere.
 - No inline styles, and no stylesheet where the package's `AGENTS.md › Styling` puts none (its
