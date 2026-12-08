@@ -15,8 +15,8 @@ export const isFrontendDir = (dir) =>
   /^(site|platform|admin|app(-[a-z0-9]+(-[a-z0-9]+)*)?)$/.test(dir)
 
 // The generator writes the provenance file in a fixed shape, so a line scan for the facts needed
-// (deploy, and per package its template, http.port and commands) replaces a YAML dependency.
-// `http` reads in both the block and the inline (`{ port: 1 }`) form.
+// (deploy, and per package its template, http.port, commands and e2eDependsOn) replaces a YAML
+// dependency. `http` and `e2eDependsOn` read in both the block and the inline form.
 export function readProvenance(file) {
   const result = { deploy: undefined, packages: [] }
   let text = ''
@@ -26,10 +26,23 @@ export function readProvenance(file) {
     return result
   }
   const unquote = (value) => value.replace(/\s+#.*$/, '').replace(/^['"]|['"]$/g, '')
+  const unquoteItem = (value) => unquote(value.trim())
+  // A shape this scan cannot read is an error, never an empty list: empty means "depends on
+  // nothing" and would narrow the e2e key. `blocks` holds block lists still without an item.
+  const blocks = new Set()
+  const readDeps = (target, value) => {
+    const flow = /^\[(.*)\]$/.exec(value)
+    if (value === '') blocks.add(target)
+    else if (flow === null) {
+      target.e2eDependsOnError = `e2eDependsOn is neither [a, b] nor a block list: ${value}`
+    }
+    target.e2eDependsOn = flow === null ? [] : flow[1].split(',').map(unquoteItem).filter(Boolean)
+  }
   let section = ''
   let pkg
   let inHttp = false
   let inCommands = false
+  let inDeps = false
   // The command whose block is being read, so its continuation lines join onto it: a folded
   // block (`>`) joins with spaces, a literal one (`|`) with newlines.
   let folded
@@ -49,6 +62,7 @@ export function readProvenance(file) {
       result.packages.push(pkg)
       inHttp = false
       inCommands = false
+      inDeps = false
       folded = undefined
       continue
     }
@@ -57,6 +71,7 @@ export function readProvenance(file) {
       pkg = undefined
       inHttp = false
       inCommands = false
+      inDeps = false
       folded = undefined
       continue
     }
@@ -64,8 +79,10 @@ export function readProvenance(file) {
     if (key !== null && pkg !== undefined) {
       inHttp = key[1] === 'http'
       inCommands = key[1] === 'commands'
+      inDeps = key[1] === 'e2eDependsOn'
       folded = undefined
       if (key[1] === 'template') pkg.template = unquote(key[2])
+      if (inDeps) readDeps(pkg, unquote(key[2]))
       if (key[1] === 'http') pkg.port = Number(/\bport:\s*(\d+)/.exec(key[2])?.[1]) || pkg.port
       continue
     }
@@ -84,9 +101,16 @@ export function readProvenance(file) {
         continue
       }
     }
+    const item = /^ {4,}-\s+(.*?)\s*$/.exec(line)
+    if (item !== null && inDeps && pkg !== undefined) {
+      pkg.e2eDependsOn.push(unquoteItem(item[1]))
+      blocks.delete(pkg)
+      continue
+    }
     const port = /^ {6}port:\s*(\d+)\s*$/.exec(line)
     if (port !== null && inHttp && pkg !== undefined) pkg.port = Number(port[1])
   }
+  for (const empty of blocks) empty.e2eDependsOnError = 'e2eDependsOn is an empty block; write []'
   return result
 }
 

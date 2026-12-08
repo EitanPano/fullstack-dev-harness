@@ -1,0 +1,83 @@
+import { createHash } from 'node:crypto'
+import { mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+import path from 'node:path'
+import { git } from './git.mjs'
+import { sameKey, writeJsonAtomic } from './reuse.mjs'
+
+// The project-wide store of passing steps (plan 036): any task's run reuses a step whose key
+// (content, command, toolchain) equals one that passed before. It sits in the git common
+// directory, so every worktree shares it and no tree hash sees it.
+export const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000
+const TEMP_AGE_MS = 60_000
+const NAME = 'fullstack-verify-cache'
+
+// The store directory, or undefined outside a git repository.
+export function cacheDir(root) {
+  const run = git(root, ['rev-parse', '--git-common-dir'])
+  return run.ok ? path.join(path.resolve(root, run.out.trim()), NAME) : undefined
+}
+
+const fileFor = (dir, pkgDir, name, key) => {
+  const id = createHash('sha256').update(JSON.stringify({ pkgDir, name, key })).digest('hex')
+  return path.join(dir, `${id}.json`)
+}
+
+// Writes a passing, reusable step; returns whether it did. A failed write only costs a later miss.
+export function writeCached(dir, pkgDir, name, entry, origin) {
+  if (entry?.ok !== true || entry.reusable !== true) return false
+  try {
+    mkdirSync(dir, { recursive: true })
+    writeJsonAtomic(fileFor(dir, pkgDir, name, entry.key), { pkgDir, name, entry, origin })
+    return true
+  } catch {
+    return false
+  }
+}
+
+// Deletes entries past the age limit and temp files a failed rename left; returns how many.
+// Content never looked up again is never read, so only this sweep keeps the store bounded.
+export function sweepCache(dir, now = Date.now()) {
+  let removed = 0
+  let names = []
+  try {
+    names = readdirSync(dir)
+  } catch {
+    return 0
+  }
+  for (const name of names) {
+    const file = path.join(dir, name)
+    try {
+      const age = now - statSync(file).mtimeMs
+      const stale = name.endsWith('.tmp') ? age > TEMP_AGE_MS : age > MAX_AGE_MS
+      if (!stale || !/\.(json|tmp)$/.test(name)) continue
+      rmSync(file, { force: true })
+      removed++
+    } catch {
+      // Busy or already gone: the next run's sweep tries again.
+    }
+  }
+  return removed
+}
+
+// `{ entry, origin }` for an equal key, else undefined. An expired entry is removed on the way;
+// a removal that fails (a busy file on Windows) is still a miss, never an error.
+export function readCached(dir, pkgDir, name, key, now = Date.now(), remove = rmSync) {
+  const file = fileFor(dir, pkgDir, name, key)
+  let data
+  try {
+    data = JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    return undefined
+  }
+  const age = now - Date.parse(data?.origin?.finishedAt ?? '')
+  if (!(age <= MAX_AGE_MS)) {
+    try {
+      remove(file, { force: true })
+    } catch {
+      // The sweep removes it later.
+    }
+    return undefined
+  }
+  if (data.entry?.ok !== true || !sameKey(data.entry.key, key)) return undefined
+  return { entry: data.entry, origin: data.origin }
+}
