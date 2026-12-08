@@ -12,14 +12,14 @@ this frontend.
 A route or a gated group.
 
 | Route | Who may open it | Page |
-| --- | --- | --- |
+| ----- | --------------- | ---- |
 
 ## State
 
 Client-side state that outlives a page.
 
 | State | Holds | Kept in |
-| --- | --- | --- |
+| ----- | ----- | ------- |
 
 ## Roles
 
@@ -31,4 +31,4 @@ One row per task that changes this frontend, newest first: at most 25 words, the
 in the plan.
 
 | Date | Plan | Change |
-| --- | --- | --- |
+| ---- | ---- | ------ |

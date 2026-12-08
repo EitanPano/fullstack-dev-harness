@@ -26,8 +26,7 @@ file in a session.
 
 ## Changing the hooks
 
-Any change to `.claude/hooks/` must pass the hooks suite before it merges. A broken hook blocks
-every tool call, so change it in a worktree.
+A broken hook blocks every tool call, so change it in a worktree.
 
 ## Bumping the catalog
 
@@ -51,7 +50,7 @@ ships to every project.
 
 ## Releasing the harness
 
-1. Run both test suites.
+1. Run both test suites, then `node scripts/verify.mjs` in a project bootstrapped from the commit.
 2. Set `version` in `.claude/harness.json` in the release commit; between releases it reads
    `unreleased`.
 3. Tag `vMAJOR.MINOR.PATCH` on `main` through the `cutting-a-release` skill.

@@ -23,8 +23,8 @@ while a marker remains here.
 
 One row per entity, in step with the model files or schema; the code wins on conflict.
 
-| Entity | Owner | Key fields |
-| --- | --- | --- |
+| Entity                        | Owner                                                  | Key fields                               |
+| ----------------------------- | ------------------------------------------------------ | ---------------------------------------- |
 | <!-- FILL: name, singular --> | <!-- FILL: the owner entity if tenanted, or "none" --> | <!-- FILL: the fields a reader needs --> |
 
 ## API
@@ -80,4 +80,4 @@ One row per task that changes this package, newest first: at most 25 words, the 
 in the plan.
 
 | Date | Plan | Change |
-| --- | --- | --- |
+| ---- | ---- | ------ |
