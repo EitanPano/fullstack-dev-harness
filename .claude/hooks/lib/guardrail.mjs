@@ -219,6 +219,152 @@ export function heredocContext(line, at) {
   return { reader, plain }
 }
 
+// The command as a shell may read it. A heredoc body leaves it only when `cat`, `psql` or an
+// interpreter alone reads that body: data, or code of another language.
+function shellRead(command) {
+  const { rest, code } = splitHeredocBodies(command, (line, at) => {
+    const { reader, plain } = heredocContext(line, at)
+    return plain && (reader === 'cat' || reader === 'psql' || runtimeOf(reader) !== null)
+  })
+  return { rest, code: code.join('\n') }
+}
+
+// The commands a command runs from inside its strings, which no segment shows: the body of each
+// `$(…)` and backtick pair in double quotes, where bash and PowerShell still run it.
+// - Single quotes keep one literal; `$((…))` is arithmetic, read only for what it nests.
+// - A heredoc body a shell may read runs them whatever quotes it holds.
+export function quotedSubstitutions(command) {
+  const { rest, code } = shellRead(command)
+  const found = []
+  // Quotes are read the way shellSegments reads them, so the two agree on what a string is.
+  for (let i = 0; i < rest.length; i += 1) {
+    if (rest[i] === '\\' && /^[\\"']$/.test(rest[i + 1] ?? '')) i += 1
+    else if (rest[i] === "'" && rest[i - 1] !== '`') i = stringEnd(rest, "'", i + 1)
+    else if (rest[i] === '"' && rest[i - 1] !== '`') i = expansions(rest, i + 1, '"', found, 0)
+  }
+  expansions(code, 0, null, found, 0)
+  return found.map(withoutPrintedBodies).filter(body => body.trim() !== '')
+}
+
+// A substituted command without the heredoc bodies `cat` only prints. In the string they were
+// literal text (a commit message); left in, the segment scan would read them as commands.
+function withoutPrintedBodies(body) {
+  const { rest, code } = splitHeredocBodies(body, (line, at) => {
+    const { reader, plain } = heredocContext(line, at)
+    return plain && reader === 'cat'
+  })
+  return [rest, ...code].join('\n')
+}
+
+// The text inside each brace pair outside a string: a bash group or function body, a PowerShell
+// script block. `${name}` is a variable; any other pair is read as a block, which only judges
+// more (`a.{js,ts}` gives the harmless `js,ts`).
+export function braceBlocks(command) {
+  const { rest, code } = shellRead(command)
+  const text = code === '' ? rest : `${rest}\n${code}`
+  const found = []
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === '\\' && /^[\\"']$/.test(text[i + 1] ?? '')) {
+      i += 1
+    } else if ((text[i] === '"' || text[i] === "'") && text[i - 1] !== '`') {
+      i = stringEnd(text, text[i], i + 1)
+    } else if (text[i] === '{') {
+      const end = blockEnd(text, i + 1)
+      if (text[i - 1] !== '$') found.push(text.slice(i + 1, end))
+      i = end
+    }
+  }
+  return found.filter(body => body.trim() !== '')
+}
+
+// Where the `}` closing a `{` stands, for a block that starts at `from`. A deeper nest than the
+// limit is refused: each level becomes a line of its own to judge.
+function blockEnd(text, from) {
+  let open = 1
+  for (let i = from; i < text.length; i += 1) {
+    if (text[i] === '"' || text[i] === "'") i = stringEnd(text, text[i], i + 1)
+    else if (text[i] === '{') open += 1
+    else if (text[i] === '}' && (open -= 1) === 0) return i
+    if (open > MAX_NESTING) {
+      block(
+        `more than ${MAX_NESTING} nested brace blocks in one command; what they run cannot ` +
+          'be judged, blocking by default'
+      )
+    }
+  }
+  return text.length
+}
+
+// Where a string opened before `from` closes, or the end of the text; `\` escapes inside `"`.
+function stringEnd(text, quote, from) {
+  for (let i = from; i < text.length; i += 1) {
+    if (text[i] === '\\' && quote === '"') i += 1
+    else if (text[i] === quote) return i
+  }
+  return text.length
+}
+
+// The backtick that closes one opened before `from` (`\`` is a nested one), or -1.
+function backtickEnd(text, from) {
+  for (let i = from; i < text.length; i += 1) {
+    if (text[i] === '\\') i += 1
+    else if (text[i] === '`') return i
+  }
+  return -1
+}
+
+// A deeper nest of substitutions or blocks is refused: the scans recurse or re-read once per level.
+const MAX_NESTING = 32
+
+// Reads expanding text from `from` up to `close` (null: to the end), pushes the body of each
+// substitution to `found` and returns where it stopped. A backtick with no partner inside the
+// same string is PowerShell's escape character.
+function expansions(text, from, close, found, depth) {
+  if (depth > MAX_NESTING) {
+    block(
+      `more than ${MAX_NESTING} nested command substitutions in one command; what they run ` +
+        'cannot be judged, blocking by default'
+    )
+  }
+  for (let i = from; i < text.length; i += 1) {
+    if (text[i] === close) return i
+    if (text[i] === '\\') {
+      i += 1
+    } else if (text.startsWith('$(', i)) {
+      const end = commandEnd(text, i + 2, depth + 1)
+      const body = text.slice(i + 2, end)
+      const arithmetic =
+        body.startsWith('(') && commandEnd(body, 1, depth + 1) === body.length - 1
+      if (arithmetic) expansions(body, 0, null, found, depth + 1)
+      else found.push(body)
+      i = end
+    } else if (text[i] === '`') {
+      const end = backtickEnd(text, i + 1)
+      const stop = close === null ? text.length : stringEnd(text, close, i + 1)
+      if (end !== -1 && end < stop) {
+        found.push(text.slice(i + 1, end).replaceAll('\\`', '`'))
+        i = end
+      }
+    }
+  }
+  return text.length
+}
+
+// Where the `)` closing a `$(` stands, for a command that starts at `from`: strings, backtick
+// pairs and nested parentheses are stepped over.
+function commandEnd(text, from, depth) {
+  let open = 1
+  for (let i = from; i < text.length; i += 1) {
+    if (text[i] === '\\') i += 1
+    else if (text[i] === "'") i = stringEnd(text, "'", i + 1)
+    else if (text[i] === '`') i = Math.max(i, backtickEnd(text, i + 1))
+    else if (text[i] === '"') i = expansions(text, i + 1, '"', [], depth)
+    else if (text[i] === '(') open += 1
+    else if (text[i] === ')' && (open -= 1) === 0) return i
+  }
+  return text.length
+}
+
 // One line with its quoted text (and the quotes) replaced by spaces, same length, and the quote
 // state at its end, given the state at its start. An escaped character outside quotes is kept.
 function scanQuotes(line, quote) {
@@ -450,13 +596,17 @@ export function interpreterViews(segment, unescape = false) {
   return commandTails(segment, unescape).flatMap(tail => viewsOf(tail, unescape, isInterpreter))
 }
 
-// The command line and every command string handed to a shell inside it (`bash -c "cd x;
-// rm -rf y"`, `powershell -Command "…"`), behind a tail position too. Each one is split into
-// segments and judged like the line itself; a string is strictly shorter than its line, so
+// The command line, every command string handed to a shell inside it (`bash -c "cd x;
+// rm -rf y"`, `powershell -Command "…"`), behind a tail position too, every command a string
+// substitutes (`echo "$(rm -rf y)"`) and every brace block (`{ rm -rf y; }`). Each one is split
+// into segments and judged like the line itself; each is strictly shorter than its line, so
 // this ends.
 export function commandLines(command) {
   const lines = [command]
   for (let i = 0; i < lines.length; i += 1) {
+    for (const hidden of [...quotedSubstitutions(lines[i]), ...braceBlocks(lines[i])]) {
+      if (!lines.includes(hidden)) lines.push(hidden)
+    }
     for (const segment of shellSegments(lines[i])) {
       for (const unescape of escapeForms(segment)) {
         const { scripts, tails } = analyzeSegment(segment, unescape)
@@ -491,7 +641,11 @@ function analyzeSegment(segment, unescape) {
   return analyzeTokens(tokenize(segment, unescape), unescape)
 }
 
-// Peels assignments, wrappers, runners and `python -m` until the real program is first.
+// Words bash reads before a command and runs nothing for: `do rm -rf x` runs `rm`.
+const SHELL_KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!'])
+
+// Peels assignments, shell keywords, wrappers, runners and `python -m` until the real program is
+// first.
 // - `tails` holds the raw tokens after each wrapper and after each runner's subcommand.
 // - `scripts` holds each command string handed to a shell (see commandLines).
 function analyzeTokens(words, unescape) {
@@ -502,7 +656,9 @@ function analyzeTokens(words, unescape) {
   // environment, so the caller must still see it.
   let envFlags = null
   for (let depth = 0; depth <= MAX_WRAPPER_DEPTH; depth += 1) {
-    while (tokens.length > 0 && /^[A-Za-z_]\w*=/.test(tokens[0])) tokens = tokens.slice(1)
+    while (tokens.length > 0 && (/^[A-Za-z_]\w*=/.test(tokens[0]) || SHELL_KEYWORDS.has(tokens[0]))) {
+      tokens = tokens.slice(1)
+    }
     if (tokens.length === 0) {
       return { tokens: envFlags === null ? [] : ['env', ...envFlags], tails, scripts }
     }
@@ -538,6 +694,8 @@ function unwrap(program, tokens, tails) {
   // `python -m pytest` runs the module `pytest`; inline code and scripts stay as they are.
   if (PYTHON_PROGRAM.test(program)) return pythonModule(tokens.slice(1))
   if (!WRAPPERS.has(program)) return null
+  // `command -v name` and `-V` look a name up; nothing runs.
+  if (program === 'command' && /^-[vV]$/.test(tokens[1] ?? '')) return null
   tails.push(tokens.slice(1))
   return tokens.slice(1)
 }
