@@ -11,22 +11,34 @@ export const isolatedPort = (apiPort, index) => apiPort + 10 + index
 // Each suite already runs its browsers on half the CPUs, so two at once fill the machine.
 export const defaultE2eJobs = (cpus) => Math.min(2, Math.max(1, Math.floor(cpus / 4)))
 
-// What each suite may overlap with. `isolated` needs the package's word, an API port to move
-// when the project has an API, and no API that still migrates the development database (every
-// suite would write that one database). `built` is what the suite builds or starts besides an
-// API: with no `e2eDependsOn` that is every package, so the suite overlaps nothing.
-export function suitePlans(suites, packages, isApi, has) {
+// A suite reads these itself: one database or one running stack for every suite, whatever port
+// it is handed, so nothing is isolated while either is set.
+const PINNED = ['E2E_DATABASE_URL', 'E2E_BASE_URL']
+
+// What each suite may overlap with. `isolated` needs the package's word, nothing pinned in the
+// environment, at most one API, and no API that still migrates the development database.
+// With an API, its port must move to one no package serves on. `built` is what the suite builds
+// or starts besides an API: with no `e2eDependsOn` that is every package.
+export function suitePlans(suites, packages, isApi, has, env = {}) {
   const apis = packages.filter(isApi)
   const shared = apis.some((pkg) => has(pkg, 'migrate') && !has(pkg, 'e2eDb'))
+  const pinned = PINNED.some((name) => (env[name] ?? '').trim() !== '')
   const api = apis[0]
-  const movable = api === undefined || api.port !== undefined
+  const free = (port) => port <= 65535 && !packages.some((other) => other.port === port)
   return suites.map((pkg) => {
-    const isolated = pkg.e2eIsolated === true && !shared && movable
-    const apiPort =
-      isolated && api !== undefined ? isolatedPort(api.port, packages.indexOf(pkg)) : undefined
+    const moved =
+      api?.port === undefined ? undefined : isolatedPort(api.port, packages.indexOf(pkg))
+    const movable = api === undefined || (apis.length === 1 && moved !== undefined && free(moved))
+    const isolated = pkg.e2eIsolated === true && !shared && !pinned && movable
     const built = e2eClosure(packages, pkg.dir).filter((dir) => !apis.some((a) => a.dir === dir))
-    return { pkg, isolated, apiPort, built }
+    return { pkg, isolated, apiPort: isolated ? moved : undefined, built }
   })
+}
+
+// A suite's environment: its port when isolated, and never one inherited from the shell.
+export function suiteEnv(env, apiPort) {
+  const { E2E_API_PORT: _inherited, ...rest } = env
+  return apiPort === undefined ? rest : { ...rest, E2E_API_PORT: String(apiPort) }
 }
 
 // Two suites clash unless both are isolated and neither builds or starts a package the other
@@ -34,15 +46,16 @@ export function suitePlans(suites, packages, isApi, has) {
 export const clash = (a, b) =>
   !a.isolated || !b.isolated || a.built.some((dir) => b.built.includes(dir))
 
-// Runs every plan through `run`, at most `limit` at once and never two that clash, starting
-// them in the given order where it can. Like the check pool, a thrown error stops new starts
-// and is rethrown only once the running suites have finished.
+// Runs every plan through `run`, at most `limit` at once (one when it is no positive number)
+// and never two that clash, starting them in the given order where it can. Like the check pool,
+// a thrown error stops new starts and is rethrown only once the running suites have finished.
 export async function sideBySide(plans, limit, run) {
+  const cap = Math.max(1, Math.floor(limit) || 1)
   const waiting = [...plans]
   const running = new Map()
   let failure
   while (running.size > 0 || (waiting.length > 0 && failure === undefined)) {
-    for (let at = 0; at < waiting.length && running.size < limit && failure === undefined; ) {
+    for (let at = 0; at < waiting.length && running.size < cap && failure === undefined; ) {
       const plan = waiting[at]
       if ([...running.keys()].some((other) => clash(plan, other))) {
         at++

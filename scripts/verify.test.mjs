@@ -1876,6 +1876,21 @@ test('a server that still migrates its development database keeps the suites in 
   assert.deepEqual(handedPorts(fx, 'span'), { site: 'unset', admin: 'unset' })
 })
 
+test('a database pinned in the environment keeps the suites in turn, with no port of their own', async () => {
+  const fx = await pair({ commands: spanBoth })
+  const env = { ...process.env, E2E_DATABASE_URL: 'postgres://app:app@127.0.0.1:5432/app_e2e' }
+  assert.equal((await runVerify(opts(fx, { e2eJobs: 2, env }).options)).exit, 0)
+  assert.deepEqual(spansOf(fx), inTurn)
+  assert.deepEqual(handedPorts(fx, 'span'), { site: 'unset', admin: 'unset' })
+})
+
+test('an E2E_API_PORT inherited from the shell never reaches a plain suite', async () => {
+  const fx = await pair({ commands: spanBoth, e2eIsolated: { site: true } })
+  const env = { ...process.env, E2E_API_PORT: '9' }
+  assert.equal((await runVerify(opts(fx, { e2eJobs: 2, env }).options)).exit, 0)
+  assert.deepEqual(handedPorts(fx, 'span'), { site: String(fx.apiPort + 10), admin: 'unset' })
+})
+
 test('a busy isolated API port refuses that suite and names it; its sibling runs', async () => {
   // A listener on the port site's suite would be handed: ten above the API's.
   const ports = [await freeBlock(12), await freePort(), await freePort()]

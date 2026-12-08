@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { clash, defaultE2eJobs, isolatedPort, sideBySide, suitePlans } from './suites.mjs'
+import {
+  clash,
+  defaultE2eJobs,
+  isolatedPort,
+  sideBySide,
+  suiteEnv,
+  suitePlans,
+} from './suites.mjs'
 
 const API = 'serverless/cloudflare'
 const pkg = (dir, extra = {}) => ({ dir, template: 'frontend/astro', commands: {}, ...extra })
@@ -13,12 +20,13 @@ const worker = (extra = {}) => ({
 })
 const isApi = (p) => p.template.startsWith('server')
 const has = (p, name) => name in p.commands
-const plansOf = (packages) =>
+const plansOf = (packages, env) =>
   suitePlans(
     packages.filter((p) => !isApi(p)),
     packages,
     isApi,
     has,
+    env,
   )
 
 test('an isolated suite gets a port by its place in the catalog and builds its closure less the API', () => {
@@ -42,6 +50,36 @@ test('not isolated: no word from the package, a shared development database, an 
   // A project with no API has nothing to move: the suite is isolated and gets no port.
   const [alone] = plansOf([pkg('site', { e2eIsolated: true, e2eDependsOn: [] })])
   assert.deepEqual([alone.isolated, alone.apiPort], [true, undefined])
+})
+
+test('not isolated: a database or a running stack pinned in the environment', () => {
+  const packages = [pkg('site', { e2eIsolated: true, e2eDependsOn: [API] }), worker()]
+  // Every suite would share that one database or stack, whatever port it is handed.
+  for (const name of ['E2E_DATABASE_URL', 'E2E_BASE_URL']) {
+    const [site] = plansOf(packages, { [name]: 'x' })
+    assert.deepEqual([site.isolated, site.apiPort], [false, undefined], name)
+    assert.equal(plansOf(packages, { [name]: '  ' })[0].isolated, true, name)
+  }
+})
+
+test('not isolated: a moved port another package serves on, or past the last port; two APIs', () => {
+  const said = { e2eIsolated: true, e2eDependsOn: [API] }
+  // site is first in the catalog, so its API would move to 8798: admin's own port.
+  const taken = pkg('admin', { ...said, port: 8798 })
+  const [site, admin] = plansOf([pkg('site', said), taken, worker()])
+  assert.deepEqual([site.isolated, site.apiPort], [false, undefined])
+  assert.deepEqual([admin.isolated, admin.apiPort], [true, 8799])
+  assert.equal(plansOf([pkg('site', said), worker({ port: 65530 })])[0].isolated, false)
+  // Only one API's port moves, so a second API would be started twice on its fixed port.
+  const second = worker({ dir: 'backend', port: 4000 })
+  assert.equal(plansOf([pkg('site', said), worker(), second])[0].isolated, false)
+})
+
+test('suiteEnv hands an isolated suite its port and drops one inherited from the shell', () => {
+  const shell = { PATH: 'p', E2E_API_PORT: '9' }
+  assert.deepEqual(suiteEnv(shell, 8798), { PATH: 'p', E2E_API_PORT: '8798' })
+  assert.deepEqual(suiteEnv(shell, undefined), { PATH: 'p' })
+  assert.deepEqual(shell, { PATH: 'p', E2E_API_PORT: '9' })
 })
 
 test('clash: a plain suite with everything, isolated ones only over a shared build', () => {
@@ -103,6 +141,12 @@ test('sideBySide with a limit of one, or a plain suite, runs in the given order'
   await sideBySide([suite('d', false), suite('e'), suite('f', false)], 3, run)
   assert.deepEqual(order, ['a', 'b', 'c', 'd', 'e', 'f'])
   await sideBySide([], 2, run)
+  // A limit that is no positive number runs one at a time, and never waits for ever.
+  for (const limit of [0, -1, Number.NaN, undefined]) {
+    order.length = 0
+    await sideBySide([suite('a'), suite('b')], limit, run)
+    assert.deepEqual(order, ['a', 'b'], String(limit))
+  }
 })
 
 test('sideBySide rethrows a failure only after the running suites have finished', async () => {

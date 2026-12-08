@@ -49,7 +49,7 @@ import { writeReviewPackage } from './verify/review.mjs'
 import { appendRun, runLine } from './verify/runlog.mjs'
 import { parseRetired, retiredHits } from './verify/retired.mjs'
 import { securityFor } from './verify/security.mjs'
-import { defaultE2eJobs, sideBySide, suitePlans } from './verify/suites.mjs'
+import { defaultE2eJobs, sideBySide, suiteEnv, suitePlans } from './verify/suites.mjs'
 import { parseSummary, tail } from './verify/summary.mjs'
 import { fingerprint } from './verify/toolchain.mjs'
 
@@ -147,6 +147,7 @@ export async function runVerify(options) {
   }
   const timeouts = { ...TIMEOUTS, ...options.timeouts }
   const floor = options.timeoutFloor ?? FLOOR_MS
+  const env = options.env ?? process.env
   const docker = options.docker ?? 'docker'
   const platform = options.platform ?? process.platform
   const chosen = options.packages ?? []
@@ -325,7 +326,7 @@ export async function runVerify(options) {
       const run = await runCommand(pkg.commands[name], {
         cwd,
         timeout: limit,
-        env: apiPort === undefined ? undefined : { ...process.env, E2E_API_PORT: String(apiPort) },
+        env: name === 'testE2e' ? suiteEnv(env, apiPort) : undefined,
         reap: options.reap,
         reapInterval: options.reapInterval,
         reapQuery: options.reapQuery,
@@ -468,8 +469,8 @@ export async function runVerify(options) {
           ready = db.ok && (has(pkg, 'e2eDb') || (await step(pkg, 'migrate'))) && ready
         }
         // The ports are probed once, before any suite starts: a plain suite needs every
-        // package's (its config starts all the servers), an isolated one its own API's and its
-        // package's.
+        // package's (its config starts all the servers), an isolated one its own API's and those
+        // of the packages it builds or starts.
         const inUse = async (wanted) => {
           const busy = []
           for (const [port, label] of wanted.filter(([port]) => port !== undefined)) {
@@ -481,11 +482,12 @@ export async function runVerify(options) {
         }
         const everyPort = await inUse(catalog.packages.map((other) => [other.port, other.dir]))
         const free = []
-        for (const plan of suitePlans(pending, catalog.packages, isApi, has)) {
-          const { pkg, isolated, apiPort } = plan
+        const portOf = (dir) => catalog.packages.find((other) => other.dir === dir)?.port
+        for (const plan of suitePlans(pending, catalog.packages, isApi, has, env)) {
+          const { pkg, isolated, apiPort, built } = plan
           const own = [
             [apiPort, `the API of ${pkg.dir}'s suite`],
-            [pkg.port, pkg.dir],
+            ...built.map((dir) => [portOf(dir), dir]),
           ]
           const busy = isolated ? await inUse(own) : everyPort
           if (busy.length > 0) refuse(pkg, 'testE2e', busy.join('; '))
