@@ -35,7 +35,7 @@ The evidence is `node scripts/verify.mjs --plan <plan>`: contract freshness, `ch
 `.orchestrate/<slug>/verify.json`. Exit 0 passes, 1 fails, 2 is a usage or environment
 error. The driver always passes `--reuse`: when the tree equals the last passing run's, it
 exits 0 without running anything. Otherwise `--reuse` reuses, per step, a passing result of any task
-whose key matches (the package's subtree hash, the shared inputs, the command line, the runtime
+whose key matches (the files the step reads, the shared inputs, the command line, the runtime
 versions) and prints `reused (<source>, <time>)`; a failing step is never reused, and
 cross-package checks always run. The key does not cover environment variables or git-ignored
 `.env*` files: after changing either, run `verify` without `--reuse`. An implementer's
@@ -198,8 +198,8 @@ file, remove an untracked one yourself. Collect every P0 and P1 finding and QA's
 
 ## 5. Fix rounds (at most two per task)
 
-1. Run `git add --intent-to-add .`, then `verify --reuse` (QA's tests changed the tree), and
-   record that run's `tree` as the round's base.
+1. Run `git add --intent-to-add .`, then `node scripts/verify.mjs --tree`: the hash it prints
+   is the round's base (no gate runs here).
 2. Send the owners (`backend` or `frontend`, by file) every P0/P1 finding and QA FAIL item that
    belongs to them, quoted verbatim, in one message.
 3. When the round changed an `.env.example` or the capability, first do section 3 step 5's README work

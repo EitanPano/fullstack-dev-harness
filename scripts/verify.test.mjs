@@ -19,6 +19,7 @@ import { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { renderConfiguration, replaceConfiguration } from './readme.mjs'
 import { defaultJobs, parseArgs, runVerify } from './verify.mjs'
+import { cacheDir, readDuration, writeDuration } from './verify/cache.mjs'
 import { processTable } from './verify/reap.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -1022,6 +1023,159 @@ test('a change to a package outside a declared closure leaves that e2e reused', 
   assert.equal((await runVerify(again.options)).exit, 0)
   assert.match(stepLine(again.lines, 'site testE2e'), /reused \(/)
   assert.doesNotMatch(stepLine(again.lines, 'admin testE2e'), /reused/)
+})
+
+test('a package doc change re-runs that check and nothing else', async () => {
+  const fx = await fixture()
+  await runVerify(opts(fx).options)
+  mkdirSync(path.join(fx.root, 'backend', '.doc'))
+  writeFileSync(path.join(fx.root, 'backend', '.doc', 'architecture.md'), 'log\n')
+  writeFileSync(path.join(fx.root, 'backend', 'AGENTS.md'), 'rules\n')
+  const again = opts(fx, { reuse: true })
+  assert.equal((await runVerify(again.options)).exit, 0)
+  assert.doesNotMatch(stepLine(again.lines, 'backend check'), /reused/)
+  for (const step of ['backend contract', 'backend testDb', 'frontend check', 'frontend testE2e']) {
+    assert.match(stepLine(again.lines, step), /reused \(/, step)
+  }
+})
+
+test('a markdown file below the package root is code: its steps re-run', async () => {
+  const fx = await fixture()
+  await runVerify(opts(fx).options)
+  mkdirSync(path.join(fx.root, 'frontend', 'src'))
+  writeFileSync(path.join(fx.root, 'frontend', 'src', 'page.md'), 'content\n')
+  const again = opts(fx, { reuse: true })
+  assert.equal((await runVerify(again.options)).exit, 0)
+  assert.doesNotMatch(stepLine(again.lines, 'frontend testE2e'), /reused/)
+  assert.doesNotMatch(stepLine(again.lines, 'frontend contract'), /reused/)
+  assert.match(stepLine(again.lines, 'backend testDb'), /reused \(/)
+})
+
+test("a change under a dependency's tests/ leaves the dependent e2e reused", async () => {
+  const fx = await fixture()
+  await runVerify(opts(fx).options)
+  mkdirSync(path.join(fx.root, 'backend', 'tests'))
+  writeFileSync(path.join(fx.root, 'backend', 'tests', 'a.test.ts'), 'export {}\n')
+  const again = opts(fx, { reuse: true })
+  assert.equal((await runVerify(again.options)).exit, 0)
+  assert.doesNotMatch(stepLine(again.lines, 'backend check'), /reused/)
+  assert.doesNotMatch(stepLine(again.lines, 'backend testDb'), /reused/)
+  assert.match(stepLine(again.lines, 'frontend testE2e'), /reused \(/)
+  // The suite's own tests are its input.
+  mkdirSync(path.join(fx.root, 'frontend', 'tests', 'e2e'), { recursive: true })
+  writeFileSync(path.join(fx.root, 'frontend', 'tests', 'e2e', 'a.spec.ts'), 'export {}\n')
+  const third = opts(fx, { reuse: true })
+  assert.equal((await runVerify(third.options)).exit, 0)
+  assert.doesNotMatch(stepLine(third.lines, 'frontend testE2e'), /reused/)
+  assert.match(stepLine(third.lines, 'backend testDb'), /reused \(/)
+})
+
+test('--tree prints the tree a run records, runs nothing and writes nothing', async () => {
+  const fx = await fixture()
+  writeFileSync(path.join(fx.root, 'frontend', 'new.ts'), 'export const c = 1\n')
+  const lines = []
+  const only = await runVerify({ root: fx.root, tree: true, log: (line) => lines.push(line) })
+  assert.equal(only.exit, 0)
+  assert.match(lines[0], /^[0-9a-f]{40}$/)
+  assert.equal(lines.length, 1)
+  assert.equal(runs(fx).length, 0)
+  assert.equal(existsSync(path.join(fx.root, '.orchestrate')), false)
+  await runVerify(opts(fx).options)
+  assert.equal(read(fx).tree, lines[0])
+})
+
+test('parseArgs takes --tree alone or with --root', () => {
+  assert.deepEqual(parseArgs(['--tree']).tree, true)
+  assert.equal(parseArgs(['--tree', '--root', 'x']).root, 'x')
+  assert.throws(() => parseArgs(['--tree', '--plan', 'p.md']), /--tree/)
+  assert.throws(() => parseArgs(['--tree', '--reuse']), /--tree/)
+})
+
+test('a step with a short last pass is stopped at the floor, and that limit is then forgotten', async () => {
+  const fx = await fixture()
+  assert.equal((await runVerify(opts(fx).options)).exit, 0)
+  // The pass recorded its duration; the test then states one, so no clock decides the limit.
+  const store = cacheDir(fx.root)
+  assert.ok(readDuration(store, 'frontend', 'testE2e') >= 0)
+  writeDuration(store, 'frontend', 'testE2e', 100)
+  // Every other step keeps the fixed limit, however loaded the machine is.
+  for (const [dir, name] of [
+    ['backend', 'contract'],
+    ['backend', 'check'],
+    ['backend', 'testDb'],
+    ['backend', 'migrate'],
+    ['frontend', 'contract'],
+    ['frontend', 'check'],
+  ]) {
+    writeDuration(store, dir, name, 10_000)
+  }
+  const again = opts(fx, {
+    timeoutFloor: 1500,
+    timeouts: { contract: 20000, check: 20000, testDb: 20000, testE2e: 20000 },
+  })
+  const yaml = path.join(fx.root, '.fullstack', 'catalog.yaml')
+  const hang = readFileSync(yaml, 'utf8').replace(
+    'testE2e: node ../stub.mjs pass',
+    'testE2e: node ../stub.mjs hang',
+  )
+  writeFileSync(yaml, hang)
+  const { exit } = await runVerify(again.options)
+  assert.equal(exit, 1)
+  const step = read(fx).packages.frontend.testE2e
+  // Three times 100 ms is under the 1.5 s floor, and the fixed limit is 20 s.
+  assert.match(step.reason, /timed out after 2s/)
+  // A suite that grew past its scaled limit must not be stopped there on every later run.
+  assert.equal(readDuration(store, 'frontend', 'testE2e'), undefined)
+  assert.equal(readDuration(store, 'backend', 'check'), read(fx).packages.backend.check.ms)
+})
+
+test('a step with no earlier pass keeps the fixed limit', async () => {
+  const fx = await fixture({ commands: { frontend: { testE2e: 'node ../stub.mjs hang' } } })
+  const first = opts(fx, {
+    timeoutFloor: 300,
+    timeouts: { contract: 20000, check: 20000, testDb: 20000, testE2e: 1200 },
+  })
+  assert.equal((await runVerify(first.options)).exit, 1)
+  assert.match(read(fx).packages.frontend.testE2e.reason, /timed out after 1s/)
+})
+
+const runLog = (fx, slug = 'lean-loop') =>
+  readFileSync(path.join(fx.root, '.orchestrate', slug, 'verify-runs.jsonl'), 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line))
+
+test('every run appends one line to the run log, reused steps marked', async () => {
+  const fx = await fixture()
+  await runVerify(opts(fx).options)
+  writeFileSync(path.join(fx.root, 'frontend', 'app.ts'), 'export const b = 2\n')
+  await runVerify(opts(fx, { reuse: true }).options)
+  await runVerify(opts(fx, { reuse: true }).options)
+  await runVerify(opts(fx, { reuse: true, packages: ['backend'] }).options)
+  const [first, second, third, fourth] = runLog(fx)
+  assert.equal(runLog(fx).length, 4)
+  assert.equal(first.exit, 0)
+  assert.equal(first.partial, false)
+  assert.equal(first.steps['backend check'].reused, false)
+  assert.ok(first.steps['frontend testE2e'].ms >= 0)
+  assert.equal(second.steps['backend check'].reused, true)
+  assert.equal(second.steps['frontend testE2e'].reused, false)
+  assert.equal(second.tree, read(fx).tree)
+  assert.equal(third.unchanged, true)
+  assert.deepEqual(third.steps, {})
+  assert.equal(fourth.partial, true)
+})
+
+test('an exit 2 run is logged with its reason, and a log that cannot be written changes nothing', async () => {
+  const fx = await fixture({ e2eDependsOn: { frontend: ['api'] } })
+  assert.equal((await runVerify(opts(fx).options)).exit, 2)
+  const [line] = runLog(fx)
+  assert.equal(line.exit, 2)
+  assert.match(line.reason, /no package/)
+  const ok = await fixture()
+  // A directory where the log file belongs: the append fails.
+  mkdirSync(path.join(ok.root, '.orchestrate', 'lean-loop', 'verify-runs.jsonl'), { recursive: true })
+  assert.equal((await runVerify(opts(ok).options)).exit, 0)
 })
 
 // A second task in the same repository: its own plan, slug and output directory.

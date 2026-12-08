@@ -53,10 +53,10 @@ service: run against the services the repository defines.
    `<frontend>/tests/`; they must pass or they are findings.
 6. **Your files**: run the package's `format` command (`.fullstack/catalog.yaml`; it rewrites the
    whole package, but after a passing `verify` only your new or edited files should change),
-   then the test runner on your files, then `git diff --name-only <tree>` (`<tree>` from
-   `verify.json`; it lists only files changed since the verified tree). A listed file outside
-   your lane is not yours to fix or revert: list it under Findings, owner: driver. The next full
-   `verify` covers your files.
+   then its `typecheck` and `lint` and the test runner on your files, then
+   `git diff --name-only <tree>` (`<tree>` from `verify.json`: only files changed since it). A
+   listed file outside your lane is not yours to fix or revert: list it under Findings, owner:
+   driver. The next full `verify` gates them.
 7. **Criteria**: for each Validation item and each acceptance criterion the task claims,
    mark PASS or FAIL with the test name and result or the command and its output. "The code
    looks right" is never evidence.

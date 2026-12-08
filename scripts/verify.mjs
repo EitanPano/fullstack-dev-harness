@@ -3,16 +3,28 @@
 // at both ends. Exit 0 pass, 1 fail, 2 usage or environment error.
 // `node scripts/verify.mjs --plan <plan> [--package <dir>]... [--no-e2e] [--reuse] [--jobs <n>]`,
 // or `[--base <commit>] --out <dir>` outside the loop.
-// With --reuse a passing step whose key (package subtree, shared inputs, command, runtimes) is
-// unchanged is taken from the task's earlier result or the project cache instead of re-run; the
-// checks run side by side. A full run with a Base also writes review.diff; --round <n>
-// --round-base <tree> adds review-fix-<n>.diff.
+// With --reuse a passing step whose key (the package files it reads, shared inputs, command,
+// runtimes) is unchanged is taken from the task's earlier result or the project cache instead of
+// re-run; the checks run side by side. A full run with a Base also writes review.diff; --round
+// <n> --round-base <tree> adds review-fix-<n>.diff, and `--tree` alone prints that round base.
+// Every run appends one line to verify-runs.jsonl beside its result (`loop-stats` sums them),
+// and a step is stopped at three times its last pass, inside the fixed limits below.
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { kindOf, readProvenance } from './provenance.mjs'
-import { cacheDir, readCached, sweepCache, writeCached } from './verify/cache.mjs'
+import {
+  FLOOR_MS,
+  cacheDir,
+  clearDuration,
+  limitFor,
+  readCached,
+  readDuration,
+  sweepCache,
+  writeCached,
+  writeDuration,
+} from './verify/cache.mjs'
 import { check as hitCheck, diffChecks } from './verify/checks.mjs'
 import { addedLines, changedFiles, git, treeHash } from './verify/git.mjs'
 import { unknownDependency } from './verify/graph.mjs'
@@ -31,6 +43,7 @@ import {
   writeJsonAtomic,
 } from './verify/reuse.mjs'
 import { writeReviewPackage } from './verify/review.mjs'
+import { appendRun, runLine } from './verify/runlog.mjs'
 import { parseRetired, retiredHits } from './verify/retired.mjs'
 import { securityFor } from './verify/security.mjs'
 import { parseSummary, tail } from './verify/summary.mjs'
@@ -42,7 +55,8 @@ const USAGE =
   'usage: node scripts/verify.mjs --plan <plan> [--package <dir>]... [--no-e2e] [--reuse]\n' +
   '       node scripts/verify.mjs [--base <commit>] --out <dir> [--reuse]\n' +
   '       add --jobs <n> to cap the checks run at once (default: half the CPUs, 1 to 4)\n' +
-  '       add --round <n> --round-base <tree> to a full run for a fix-round review package'
+  '       add --round <n> --round-base <tree> to a full run for a fix-round review package\n' +
+  '       node scripts/verify.mjs --tree prints the working tree hash and runs nothing'
 
 // The checks run at once by default: half the CPUs, at least 1 and at most 4, so four
 // type-checkers on a laptop do not run slower than one after another.
@@ -64,6 +78,7 @@ export function parseArgs(argv) {
     else if (arg in takes) options[takes[arg]] = argv[++i]
     else if (arg === '--no-e2e') options.noE2e = true
     else if (arg === '--reuse') options.reuse = true
+    else if (arg === '--tree') options.tree = true
     else if (arg === '--jobs') {
       const value = argv[++i] ?? ''
       if (!/^[1-9]\d*$/.test(value)) throw new Error(`--jobs takes a positive integer\n${USAGE}`)
@@ -72,6 +87,12 @@ export function parseArgs(argv) {
   }
   if (options.packages.includes(undefined) || Object.values(options).includes(undefined)) {
     throw new Error(`a flag is missing its value\n${USAGE}`)
+  }
+  if (options.tree) {
+    const allowed = (arg, i) => arg === '--tree' || arg === '--root' || argv[i - 1] === '--root'
+    const alone = argv.every(allowed)
+    if (!alone) throw new Error(`--tree takes no other flag but --root\n${USAGE}`)
+    return options
   }
   if (options.plan === undefined && options.out === undefined) throw new Error(USAGE)
   return options
@@ -109,7 +130,18 @@ function stepOutcome(name, run) {
 export async function runVerify(options) {
   const root = path.resolve(options.root ?? process.cwd())
   const out = options.log ?? console.log
+  // The round base of a fix round (plan 037): the hash a run would record, with no gate run.
+  if (options.tree) {
+    try {
+      const tree = treeHash(root)
+      out(tree)
+      return { exit: 0, result: { tree } }
+    } catch (error) {
+      return { exit: 2, result: { ok: false, reason: error.message } }
+    }
+  }
   const timeouts = { ...TIMEOUTS, ...options.timeouts }
+  const floor = options.timeoutFloor ?? FLOOR_MS
   const docker = options.docker ?? 'docker'
   const platform = options.platform ?? process.platform
   const chosen = options.packages ?? []
@@ -135,6 +167,7 @@ export async function runVerify(options) {
         result.packages = merged
       }
       writeJsonAtomic(path.join(outDir, file), result)
+      appendRun(outDir, runLine(result, exit, { partial }))
     }
     return { exit, result }
   }
@@ -213,6 +246,9 @@ export async function runVerify(options) {
           last.base === base && last.plan === options.plan && sameKey(last.toolchain, toolchain)
         if (last.ok === true && last.tree === startTree && same) {
           out(`verify: PASS (unchanged since ${last.finishedAt})`)
+          const now = new Date().toISOString()
+          const line = { startedAt: result.startedAt, finishedAt: now, tree: startTree }
+          appendRun(outDir, runLine(line, 0, { partial, unchanged: true }))
           return { exit: 0, result: last, reused: true }
         }
       } catch {
@@ -276,7 +312,9 @@ export async function runVerify(options) {
         record(`${pkg.dir} ${name}`, true, `${counts}${flaky > 0 ? `, ${flaky} flaky` : ''}, ${note}`)
         return true
       }
-      const limit = timeouts[name] ?? timeouts.check
+      const fixed = timeouts[name] ?? timeouts.check
+      const last = shared === undefined ? undefined : readDuration(shared, pkg.dir, name)
+      const limit = limitFor(fixed, last, floor)
       const cwd = path.join(root, pkg.dir)
       const run = await runCommand(pkg.commands[name], {
         cwd,
@@ -288,6 +326,8 @@ export async function runVerify(options) {
       const outcome = stepOutcome(name, { ...run, limit })
       if (KEYED.includes(name)) outcome.key = startKey(pkg, name)
       outcome.finishedAt = new Date().toISOString()
+      if (outcome.ok && shared !== undefined) writeDuration(shared, pkg.dir, name, outcome.ms)
+      if (run.timedOut && limit < fixed) clearDuration(shared, pkg.dir, name)
       store(pkg, name, outcome)
       const { passed, failed: bad, skipped } = outcome
       const counts = `${passed} passed, ${bad} failed, ${skipped} skipped`
