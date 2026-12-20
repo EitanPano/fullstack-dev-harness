@@ -53,7 +53,7 @@ Never create a `docs/` directory. A file no commit needs goes in the git-ignored
 
 ## Stack
 
-- Bun 1.4+, Node 26+ and git; setup checks a package's own tools (uv for Python).
+- Bun 1.5+, Node 26+ and git; setup checks a package's own tools (uv for Python).
 - Docker Compose is the deployment target and hosts local infrastructure; a `serverless/`
   package deploys to its provider (`deployment`).
 - The stack comes from the catalog (`https://github.com/EitanPano/fullstack-templates`)

@@ -21,7 +21,7 @@ import { authFlagFrom, kindOf, readProvenance } from './provenance.mjs'
 import { renderConfiguration, renderPackageBlocks } from './readme.mjs'
 
 export const MIN_NODE = 24
-export const MIN_BUN = [1, 4]
+export const MIN_BUN = [1, 5]
 
 const DOC_FILES = ['.doc/glossary.md', '.doc/architecture.md']
 
