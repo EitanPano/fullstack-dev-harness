@@ -8,7 +8,7 @@ before committing.
 
 - [Claude Code](https://claude.com/claude-code) 2.1.295 or newer. On older versions, a failing
   guardrail lets the command through.
-- [Node](https://nodejs.org) 24+, [Bun](https://bun.sh) 1.5+ and [git](https://git-scm.com).
+- [Node](https://nodejs.org) 26+, [Bun](https://bun.sh) 1.5+ and [git](https://git-scm.com).
 - [Docker](https://docs.docker.com/get-docker/), if your app uses a database or runs in
   containers.
 
